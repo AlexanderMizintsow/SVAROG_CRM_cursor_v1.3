@@ -1624,6 +1624,8 @@ const {
   canEditMissedMinutes,
   canEditSilenceDefault,
   headedDepartmentIds,
+  canViewManagerDay,
+  listDayManagers,
 } = require('./callDay')
 
 app.put('/api/telephony-day-settings', async (req, res) => {
@@ -1944,16 +1946,83 @@ app.get('/api/call-stats/:userId', async (req, res) => {
 
 app.get('/api/call-day/:userId', async (req, res) => {
   const userId = parseInt(req.params.userId, 10)
+  const managerId = parseInt(req.query.managerId, 10)
   if (!userId) {
     return res.status(400).json({ error: 'Не указан менеджер' })
   }
 
   try {
-    const day = await getCallDay(dbPool, userId)
+    const target = managerId || userId
+    if (!(await canViewManagerDay(dbPool, userId, target))) {
+      return res.status(403).json({ error: 'День этого менеджера смотрит руководитель его отдела' })
+    }
+    const day = await getCallDay(dbPool, target)
+    if (target !== userId) {
+      const own = await getCallDay(dbPool, userId)
+      day.canEditMissedMinutes = own.canEditMissedMinutes
+      day.canEditSilenceDefault = own.canEditSilenceDefault
+      day.canEditWorkDefault = own.canEditWorkDefault
+      day.ownSilenceDays = own.ownSilenceDays
+      day.silenceDefaultDays = own.silenceDefaultDays
+      day.silenceDepartments = own.silenceDepartments
+      day.workDefaultStart = own.workDefaultStart
+      day.workDefaultEnd = own.workDefaultEnd
+      day.workDepartments = own.workDepartments
+      day.workStart = own.workStart
+      day.workEnd = own.workEnd
+      day.workSource = own.workSource
+      day.missedMinutes = own.missedMinutes
+      day.shortSeconds = own.shortSeconds
+      day.longSeconds = own.longSeconds
+    }
+    day.viewedUserId = target
+    day.managers = await listDayManagers(dbPool, userId)
     res.json(day)
   } catch (error) {
     console.error('Ошибка списка дел на день:', error)
     res.status(500).json({ error: 'Ошибка сервера', details: error.message })
+  }
+})
+
+app.put('/api/call-reminders/:id', async (req, res) => {
+  const reminderId = parseInt(req.params.id, 10)
+  const editorId = parseInt(req.body && req.body.userId, 10)
+  if (!reminderId || !editorId) {
+    return res.status(400).json({ error: 'Нужны дело и сотрудник' })
+  }
+  try {
+    const { updateCallReminder } = require('./callFollowup')
+    const saved = await updateCallReminder(dbPool, reminderId, editorId, {
+      comment: req.body.comment,
+      dateTime: req.body.dateTime,
+      assigneeId: parseInt(req.body.assigneeId, 10) || null,
+      completed: req.body.completed === true,
+    })
+    if (saved.error) return res.status(saved.status).json({ error: saved.error })
+    res.json(saved)
+  } catch (error) {
+    console.error('Ошибка правки напоминания:', error)
+    res.status(500).json({ error: 'Не удалось сохранить дело' })
+  }
+})
+
+app.post('/api/call-notes', async (req, res) => {
+  const userId = parseInt(req.body && req.body.userId, 10)
+  const companyId = parseInt(req.body && req.body.companyId, 10)
+  try {
+    const { createCallNote } = require('./callFollowup')
+    const created = await createCallNote(dbPool, {
+      userId,
+      companyId,
+      comment: req.body && req.body.comment,
+      dateTime: req.body && req.body.dateTime,
+      assigneeId: parseInt(req.body && req.body.assigneeId, 10) || null,
+    })
+    if (created.error) return res.status(created.status).json({ error: created.error })
+    res.json(created)
+  } catch (error) {
+    console.error('Ошибка заметки к звонку:', error)
+    res.status(500).json({ error: 'Не удалось записать заметку' })
   }
 })
 
@@ -2150,9 +2219,23 @@ app.get('/api/company-calls/:companyId', async (req, res) => {
       `${companyCallsSql} SELECT COUNT(*) FROM matched`,
       [companyId]
     )
+    const nextSteps = await dbPool.query(
+      `SELECT r.id, r.date_time, r.comment, r.title,
+              NULLIF(btrim(concat_ws(' ', u.last_name, u.first_name)), '') AS manager_name,
+              NULLIF(btrim(concat_ws(' ', prev.last_name, prev.first_name)), '') AS handed_from_name
+       FROM reminders r
+       LEFT JOIN users u ON u.id = r.user_id
+       LEFT JOIN users prev ON prev.id = r.handed_from_user_id
+       WHERE r.company_id = $1
+         AND r.type_reminders = 'call'
+         AND COALESCE(r.is_completed, false) = false
+       ORDER BY r.date_time`,
+      [companyId]
+    )
 
     res.json({
       data: result.rows,
+      nextSteps: nextSteps.rows,
       total: parseInt(countResult.rows[0].count, 10),
       page,
       limit,

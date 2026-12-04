@@ -145,3 +145,7 @@ CREATE TABLE IF NOT EXISTS crm_work_log (
 
 CREATE INDEX IF NOT EXISTS crm_work_log_created_idx
   ON crm_work_log (created_at DESC);
+
+-- От кого перешло открытое дело «перезвонить». Срок при передаче не меняется.
+ALTER TABLE reminders
+  ADD COLUMN IF NOT EXISTS handed_from_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;

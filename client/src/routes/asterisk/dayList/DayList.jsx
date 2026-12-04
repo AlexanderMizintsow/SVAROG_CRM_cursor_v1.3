@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import axios from "axios";
 import { API_BASE_URL } from "../../../../config";
 import useUserStore from "../../../store/userStore";
@@ -27,23 +28,127 @@ const formatWhen = (value) => {
   });
 };
 
-const DayRow = ({ row, extra, userId, onResult }) => (
-  <article className="day-row">
-    <div className="day-row-main">
-      <strong>{row.companyName || "Компания не найдена"}</strong>
-      <span>{row.phone || "номер не указан"}</span>
-      {extra ? <span className="day-row-extra">{extra}</span> : null}
-    </div>
-    <span className="day-row-silence">{daysLabel(row.daysSilent)}</span>
-    <PlaceCall
-      className="day-row-call"
-      userId={userId}
-      companyId={row.companyId}
-      phone={row.phone}
-      onResult={onResult}
-    />
-  </article>
-);
+const toLocalInput = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+const DayRow = ({ row, extra, userId, colleagues, onResult, onChanged }) => {
+  const phones = row.phones && row.phones.length ? row.phones : row.phone ? [row.phone] : [];
+  const [phone, setPhone] = useState(row.phone || phones[0] || "");
+  const [open, setOpen] = useState(false);
+  const [comment, setComment] = useState(row.comment || "");
+  const [when, setWhen] = useState(toLocalInput(row.dateTime));
+  const [assigneeId, setAssigneeId] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const saveReminder = async (completed) => {
+    setSaving(true);
+    try {
+      if (row.reminderId) {
+        await axios.put(`${API_BASE_URL}5004/api/call-reminders/${row.reminderId}`, {
+          userId,
+          comment,
+          dateTime: when ? new Date(when).toISOString() : undefined,
+          assigneeId: assigneeId ? Number(assigneeId) : undefined,
+          completed,
+        });
+        onResult(completed ? "Дело закрыто" : "Дело сохранено");
+      } else {
+        await axios.post(`${API_BASE_URL}5004/api/call-notes`, {
+          userId,
+          companyId: row.companyId,
+          comment: comment || "Перезвонить",
+          dateTime: when ? new Date(when).toISOString() : undefined,
+          assigneeId: assigneeId ? Number(assigneeId) : undefined,
+        });
+        onResult("Перезвон назначен");
+      }
+      setOpen(false);
+      onChanged();
+    } catch (error) {
+      onResult(error.response?.data?.error || "Не удалось сохранить дело");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <article className="day-row">
+      <div className="day-row-main">
+        <strong>{row.companyName || "Компания не найдена"}</strong>
+        {phones.length > 1 ? (
+          <select value={phone} onChange={(event) => setPhone(event.target.value)}>
+            {phones.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span>{phone || "номер не указан"}</span>
+        )}
+        {extra ? <span className="day-row-extra">{extra}</span> : null}
+        {row.handedFromName ? (
+          <span className="day-row-extra">перешло от {row.handedFromName}</span>
+        ) : null}
+        {row.companyId ? (
+          <Link className="day-row-link" to={`/add-dealers?company=${row.companyId}`}>
+            Карточка
+          </Link>
+        ) : null}
+      </div>
+      <span className="day-row-silence">{daysLabel(row.daysSilent)}</span>
+      <button type="button" className="day-row-edit" onClick={() => setOpen((value) => !value)}>
+        {row.reminderId ? "Заметка" : "Назначить"}
+      </button>
+      <PlaceCall
+        className="day-row-call"
+        userId={userId}
+        companyId={row.companyId}
+        phone={phone}
+        onResult={onResult}
+      />
+      {open ? (
+        <form
+          className="day-row-note"
+          onSubmit={(event) => {
+            event.preventDefault();
+            saveReminder(false);
+          }}
+        >
+          <textarea
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+            placeholder="Что сделать и о чём договорились"
+          />
+          <input type="datetime-local" value={when} onChange={(event) => setWhen(event.target.value)} />
+          {colleagues && colleagues.length ? (
+            <select value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)}>
+              <option value="">Оставить исполнителя</option>
+              {colleagues.map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.name || person.id}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <button type="submit" disabled={saving}>
+            Сохранить
+          </button>
+          {row.reminderId ? (
+            <button type="button" disabled={saving} onClick={() => saveReminder(true)}>
+              Закрыть без звонка
+            </button>
+          ) : null}
+        </form>
+      ) : null}
+    </article>
+  );
+};
 
 const silenceSourceLabel = {
   user: "ваш срок",
@@ -156,6 +261,9 @@ const DayList = () => {
   const [defaultWorkEnd, setDefaultWorkEnd] = useState("18:00");
   const [workDepartments, setWorkDepartments] = useState([]);
   const [savingWork, setSavingWork] = useState(false);
+  const [tab, setTab] = useState("work");
+  const [query, setQuery] = useState("");
+  const [managerId, setManagerId] = useState("");
 
   const load = useCallback(async () => {
     if (!user?.id) return;
@@ -163,7 +271,8 @@ const DayList = () => {
     setError("");
     try {
       const response = await axios.get(
-        `${API_BASE_URL}5004/api/call-day/${user.id}`
+        `${API_BASE_URL}5004/api/call-day/${user.id}`,
+        { params: managerId ? { managerId } : {} }
       );
       setDay(response.data);
       if (response.data.missedMinutes) {
@@ -187,7 +296,7 @@ const DayList = () => {
     } finally {
       setLoading(false);
     }
-  }, [user?.id]);
+  }, [user?.id, managerId]);
 
   useEffect(() => {
     load();
@@ -291,11 +400,22 @@ const DayList = () => {
     return <p className="day-list-empty">{error}</p>;
   }
 
+  const needle = query.trim().toLowerCase();
+  const matches = (row) => {
+    if (!needle) return true;
+    return [row.companyName, row.phone, ...(row.phones || []), row.comment, row.title]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase()
+      .includes(needle);
+  };
+  const actorId = day.viewedUserId || user.id;
+
   const groups = [
     {
       key: "missed",
       title: "Пропущенные без перезвона",
-      rows: day.missed,
+      rows: (day.missed || []).filter(matches),
       extra: (row) =>
         [
           row.missedAt ? `пропущен ${formatWhen(row.missedAt)}` : "",
@@ -305,9 +425,18 @@ const DayList = () => {
           .join(" · "),
     },
     {
-      key: "reminders",
-      title: "Перезвонить",
-      rows: day.reminders,
+      key: "today",
+      title: "Перезвонить сегодня",
+      rows: (day.todayReminders || day.reminders || []).filter(matches),
+      extra: (row) =>
+        [formatWhen(row.dateTime), row.title, row.comment]
+          .filter(Boolean)
+          .join(" · "),
+    },
+    {
+      key: "later",
+      title: "Перезвонить позже",
+      rows: (day.laterReminders || []).filter(matches),
       extra: (row) =>
         [formatWhen(row.dateTime), row.title, row.comment]
           .filter(Boolean)
@@ -318,7 +447,7 @@ const DayList = () => {
       title: `Пора позвонить · ${day.silenceDays} дн., ${
         silenceSourceLabel[day.silenceSource] || "общий срок"
       }`,
-      rows: day.silence,
+      rows: (day.silence || []).filter(matches),
       extra: (row) => {
         if (!row.lastCallAt) return "звонков не было";
         if (row.lastDirection === "incoming") return "последний входящий";
@@ -332,10 +461,19 @@ const DayList = () => {
     <div className="day-list">
       <h1>Дела на день</h1>
       <p className="day-list-lead">
-        Компании, где вы региональный менеджер, МПП, МПР или замещающий.
+        Список ответственного за компанию: региональный менеджер, иначе МПП, иначе МПР.
+        Состоявшийся разговор снимает «пора позвонить» у всех.
       </p>
+      <div className="day-tabs">
+        <button type="button" className={tab === "work" ? "is-on" : ""} onClick={() => setTab("work")}>
+          Дела
+        </button>
+        <button type="button" className={tab === "settings" ? "is-on" : ""} onClick={() => setTab("settings")}>
+          Настройки
+        </button>
+      </div>
       {notice ? <p className="day-list-notice">{notice}</p> : null}
-      {day.canEditMissedMinutes ? (
+      {tab === "settings" && day.canEditMissedMinutes ? (
         <form className="day-sla" onSubmit={saveMinutes}>
           <label>
             Срок на пропущенный, минут
@@ -353,7 +491,7 @@ const DayList = () => {
           <span>Пока срок не вышел, пропущенный только у менеджера компании.</span>
         </form>
       ) : null}
-      {day.canEditMissedMinutes ? (
+      {tab === "settings" && day.canEditMissedMinutes ? (
         <form className="day-sla" onSubmit={saveMarks}>
           <label>
             Короткий разговор, до секунд
@@ -381,7 +519,7 @@ const DayList = () => {
           <span>Отметка ставится сама по длительности разговора, без гудков.</span>
         </form>
       ) : null}
-      {day.canEditSilenceDefault ? (
+      {tab === "settings" && day.canEditSilenceDefault ? (
         <SilenceForm
           label="Общий срок «пора позвонить», дней"
           hint="Его берут отделы и менеджеры, у которых свой срок не задан."
@@ -394,7 +532,7 @@ const DayList = () => {
           }}
         />
       ) : null}
-      {departments.map((department) => (
+      {tab === "settings" && departments.map((department) => (
         <SilenceForm
           key={department.id}
           label={`Срок отдела «${department.name}», дней`}
@@ -425,25 +563,29 @@ const DayList = () => {
           }
         />
       ))}
-      <SilenceForm
-        label="Мой срок «пора позвонить», дней"
-        hint="Считаются входящие и исходящие. Пустое поле — срок отдела или общий."
-        value={ownDays}
-        onChange={setOwnDays}
-        saving={savingSilence}
-        onSubmit={(event) => {
-          event.preventDefault();
-          saveSilence("user", ownDays);
-        }}
-        onReset={
-          day.ownSilenceDays == null ? null : () => saveSilence("user", "")
-        }
-      />
-      <p className="day-list-lead">
-        Напоминания о звонках: {day.workStart}–{day.workEnd},{" "}
-        {workSourceLabel[day.workSource] || "общее окно"}. Ночью они ждут начала окна.
-      </p>
-      {day.canEditWorkDefault ? (
+      {tab === "settings" ? (
+        <>
+          <SilenceForm
+            label="Мой срок «пора позвонить», дней"
+            hint="Считаются входящие и исходящие. Пустое поле — срок отдела или общий."
+            value={ownDays}
+            onChange={setOwnDays}
+            saving={savingSilence}
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveSilence("user", ownDays);
+            }}
+            onReset={
+              day.ownSilenceDays == null ? null : () => saveSilence("user", "")
+            }
+          />
+          <p className="day-list-lead">
+            Напоминания о звонках: {day.workStart}–{day.workEnd},{" "}
+            {workSourceLabel[day.workSource] || "общее окно"}. Ночью они ждут начала окна.
+          </p>
+        </>
+      ) : null}
+      {tab === "settings" && day.canEditWorkDefault ? (
         <WorkHoursForm
           label="Общие рабочие часы"
           hint="Их берут отделы, у которых своё окно не задано."
@@ -458,7 +600,7 @@ const DayList = () => {
           }}
         />
       ) : null}
-      {workDepartments.map((department) => (
+      {tab === "settings" && workDepartments.map((department) => (
         <WorkHoursForm
           key={`hours-${department.id}`}
           label={`Рабочие часы отдела «${department.name}»`}
@@ -496,7 +638,28 @@ const DayList = () => {
           }
         />
       ))}
-      {day.overdueDepartment && day.overdueDepartment.length ? (
+      {tab === "work" && day.managers && day.managers.length ? (
+        <label className="day-manager">
+          День менеджера
+          <select value={managerId} onChange={(event) => setManagerId(event.target.value)}>
+            <option value="">Мой список</option>
+            {day.managers.map((person) => (
+              <option key={person.id} value={person.id}>
+                {person.name || person.id}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {tab === "work" ? (
+        <input
+          className="day-search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Компания, номер или текст заметки"
+        />
+      ) : null}
+      {tab === "work" && day.overdueDepartment && day.overdueDepartment.length ? (
         <section className="day-group">
           <h2>
             Просроченные пропущенные отдела
@@ -509,13 +672,15 @@ const DayList = () => {
               extra={[row.managerName, row.missedAt ? formatWhen(row.missedAt) : ""]
                 .filter(Boolean)
                 .join(" · ")}
-              userId={user.id}
+              userId={actorId}
+              colleagues={day.managers}
               onResult={onResult}
+              onChanged={load}
             />
           ))}
         </section>
       ) : null}
-      {groups.map((group) => (
+      {tab === "work" && groups.map((group) => (
         <section key={group.key} className="day-group">
           <h2>
             {group.title}
@@ -529,8 +694,10 @@ const DayList = () => {
                 key={row.reminderId || `${group.key}-${row.companyId}`}
                 row={row}
                 extra={group.extra(row)}
-                userId={user.id}
+                userId={actorId}
+                colleagues={day.managers}
                 onResult={onResult}
+                onChanged={load}
               />
             ))
           )}

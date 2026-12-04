@@ -4,6 +4,25 @@
 const { ensureCallCardSchema } = require("../asterisk_server/callCardStore");
 const { resolveWorkHours } = require("./workHours");
 
+const primaryOwnerSql = `
+  COALESCE(c.regional_manager_id, c.mpp_id, c.mpr_id) = $1
+  OR (
+    c.regional_manager_id IS NULL
+    AND c.mpp_id IS NULL
+    AND c.mpr_id IS NULL
+    AND (
+      EXISTS (
+        SELECT 1 FROM replacing_mpr r
+        WHERE r.company_id = c.id AND r.user_id = $1
+      )
+      OR EXISTS (
+        SELECT 1 FROM replacing_mpp r
+        WHERE r.company_id = c.id AND r.user_id = $1
+      )
+    )
+  )
+`;
+
 const callsSql = `
   WITH company_phones AS (
     SELECT DISTINCT ON (company_id, key)
@@ -23,17 +42,7 @@ const callsSql = `
   my_companies AS (
     SELECT c.id, c.name_companies
     FROM companies c
-    WHERE c.regional_manager_id = $1
-       OR c.mpp_id = $1
-       OR c.mpr_id = $1
-       OR EXISTS (
-         SELECT 1 FROM replacing_mpr r
-         WHERE r.company_id = c.id AND r.user_id = $1
-       )
-       OR EXISTS (
-         SELECT 1 FROM replacing_mpp r
-         WHERE r.company_id = c.id AND r.user_id = $1
-       )
+    WHERE ${primaryOwnerSql}
   )
   SELECT DISTINCT ON (mc.id, c.id)
     mc.id AS company_id,
@@ -69,7 +78,7 @@ const callsSql = `
 `;
 
 const phonesSql = `
-  SELECT DISTINCT ON (company_id)
+  SELECT
     company_id,
     key AS phone
   FROM (
@@ -77,20 +86,16 @@ const phonesSql = `
     FROM dealers d
     JOIN dealer_phone_numbers dpn ON dpn.dealer_id = d.id
     WHERE d.company_id IN (
-      SELECT id FROM companies
-      WHERE regional_manager_id = $1 OR mpp_id = $1 OR mpr_id = $1
+      SELECT c.id FROM companies c
+      WHERE ${primaryOwnerSql}
     )
-       OR d.company_id IN (SELECT company_id FROM replacing_mpr WHERE user_id = $1)
-       OR d.company_id IN (SELECT company_id FROM replacing_mpp WHERE user_id = $1)
     UNION ALL
     SELECT pnc.company_id, phone_key(pnc.phone_number), 2
     FROM phone_numbers_companies pnc
     WHERE pnc.company_id IN (
-      SELECT id FROM companies
-      WHERE regional_manager_id = $1 OR mpp_id = $1 OR mpr_id = $1
+      SELECT c.id FROM companies c
+      WHERE ${primaryOwnerSql}
     )
-       OR pnc.company_id IN (SELECT company_id FROM replacing_mpr WHERE user_id = $1)
-       OR pnc.company_id IN (SELECT company_id FROM replacing_mpp WHERE user_id = $1)
   ) raw_phones
   WHERE key IS NOT NULL AND length(key) > 5
   ORDER BY company_id, source_rank, key
@@ -103,6 +108,9 @@ const remindersSql = `
     r.comment,
     r.title,
     r.company_id,
+    r.handed_from_user_id,
+    NULLIF(btrim(concat_ws(' ', prev.last_name, prev.first_name)), '') AS handed_from_name,
+    NULLIF(btrim(concat_ws(' ', owner.last_name, owner.first_name)), '') AS owner_name,
     comp.name_companies AS company_name,
     c.id AS call_id,
     c.caller_number,
@@ -111,6 +119,8 @@ const remindersSql = `
     c.accepted_at
   FROM reminders r
   LEFT JOIN companies comp ON comp.id = r.company_id
+  LEFT JOIN users prev ON prev.id = r.handed_from_user_id
+  LEFT JOIN users owner ON owner.id = r.user_id
   LEFT JOIN calls c ON c.reminder_id = r.id OR c.id = r.related_id
   WHERE r.user_id = $1
     AND r.type_reminders = 'call'
@@ -217,25 +227,17 @@ const companyPhonesSql = `
 const companiesSql = `
   SELECT c.id, c.name_companies
   FROM companies c
-  WHERE c.regional_manager_id = $1
-     OR c.mpp_id = $1
-     OR c.mpr_id = $1
-     OR EXISTS (
-       SELECT 1 FROM replacing_mpr r
-       WHERE r.company_id = c.id AND r.user_id = $1
-     )
-     OR EXISTS (
-       SELECT 1 FROM replacing_mpp r
-       WHERE r.company_id = c.id AND r.user_id = $1
-     )
+  WHERE ${primaryOwnerSql}
   ORDER BY c.name_companies
 `;
 
-const closesMissed = (call) =>
-  call.call_direction === "outgoing" ||
+const callConnected = (call) =>
   call.status === "accepted" ||
   call.status === "processed" ||
   Number(call.talk_seconds) > 0;
+
+// Неудачный исходящий, в том числе на 0 секунд, пропущенный не закрывает.
+const closesMissed = (call) => callConnected(call);
 
 const isMissedOverdue = (missedAt, minutes, now = Date.now()) => {
   if (!missedAt || !minutes) return false;
@@ -266,7 +268,9 @@ const byCompany = (rows) => {
 const phoneByCompany = (rows) => {
   const map = new Map();
   rows.forEach((row) => {
-    if (!map.has(row.company_id)) map.set(row.company_id, row.phone);
+    const list = map.get(row.company_id) || [];
+    if (row.phone && !list.includes(row.phone)) list.push(row.phone);
+    map.set(row.company_id, list);
   });
   return map;
 };
@@ -379,7 +383,7 @@ const collectLists = (companyRows, callRows, phoneRows, minutes) => {
 
   companies.forEach((name, companyId) => {
     const history = calls.get(companyId) || [];
-    const last = history[history.length - 1] || null;
+    const last = [...history].reverse().find(callConnected) || null;
     let openMissed = null;
 
     history.forEach((call, index) => {
@@ -394,7 +398,10 @@ const collectLists = (companyRows, callRows, phoneRows, minutes) => {
       companyId,
       companyName: name,
       managerName: managers.get(companyId) || null,
-      phone: (openMissed && openMissed.external_number) || phones.get(companyId) || null,
+      phones: phones.get(companyId) || [],
+      phone:
+        (openMissed && openMissed.external_number) ||
+        ((phones.get(companyId) || [])[0] || null),
       daysSilent: daysSilent(last && last.accepted_at),
       lastCallAt: last ? last.accepted_at : null,
       lastDirection: last ? last.call_direction : null,
@@ -462,15 +469,19 @@ const getCallDay = async (pool, userId) => {
     seenReminders.add(reminder.id);
     const companyId = reminder.company_id || matchCompany(reminder, own.phones);
     if (companyId) remindedCompanies.add(companyId);
+    const companyPhones = (companyId && own.phones.get(companyId)) || [];
     reminders.push({
       reminderId: reminder.id,
       companyId,
       companyName:
         reminder.company_name || (companyId ? own.companies.get(companyId) : null),
-      phone: (companyId && own.phones.get(companyId)) || null,
+      phones: companyPhones,
+      phone: companyPhones[0] || null,
       dateTime: reminder.date_time,
       title: reminder.title,
       comment: reminder.comment,
+      ownerName: reminder.owner_name,
+      handedFromName: reminder.handed_from_name,
       daysSilent: daysSilent(reminder.accepted_at),
     });
   });
@@ -540,6 +551,14 @@ const getCallDay = async (pool, userId) => {
 
   const byName = (a, b) =>
     String(a.companyName || "").localeCompare(String(b.companyName || ""), "ru");
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  const todayReminders = reminders.filter(
+    (row) => new Date(row.dateTime).getTime() <= endOfToday.getTime()
+  );
+  const laterReminders = reminders.filter(
+    (row) => new Date(row.dateTime).getTime() > endOfToday.getTime()
+  );
 
   return {
     silenceDays,
@@ -564,8 +583,57 @@ const getCallDay = async (pool, userId) => {
     missed: own.missed.sort(byName),
     overdueDepartment: overdueDepartment.sort(byName),
     reminders,
+    todayReminders,
+    laterReminders,
     silence: silenceOnly.sort(byName),
   };
+};
+
+const canViewManagerDay = async (pool, viewerId, managerId) => {
+  if (viewerId === managerId) return true;
+  const viewerResult = await pool.query(viewerSql, [viewerId]);
+  const viewer = viewerResult.rows[0];
+  if (!viewer) return false;
+  if (viewer.role_name === "Администратор" || viewer.role_name === "Директор") {
+    return true;
+  }
+  const headed = await headedDepartmentIds(pool, viewerId, viewer);
+  if (!headed.size) return false;
+  const manager = await pool.query(
+    "SELECT department_id FROM users WHERE id = $1",
+    [managerId]
+  );
+  return Boolean(
+    manager.rows[0] && headed.has(manager.rows[0].department_id)
+  );
+};
+
+const listDayManagers = async (pool, viewerId) => {
+  const viewerResult = await pool.query(viewerSql, [viewerId]);
+  const viewer = viewerResult.rows[0];
+  if (!viewer) return [];
+  if (viewer.role_name === "Администратор" || viewer.role_name === "Директор") {
+    const rows = await pool.query(
+      `SELECT DISTINCT u.id,
+              NULLIF(btrim(concat_ws(' ', u.last_name, u.first_name)), '') AS name
+       FROM users u
+       JOIN companies c ON u.id = COALESCE(c.regional_manager_id, c.mpp_id, c.mpr_id)
+       ORDER BY name NULLS LAST
+       LIMIT 300`
+    );
+    return rows.rows;
+  }
+  const headed = await headedDepartmentIds(pool, viewerId, viewer);
+  if (!headed.size) return [];
+  const rows = await pool.query(
+    `SELECT u.id,
+            NULLIF(btrim(concat_ws(' ', u.last_name, u.first_name)), '') AS name
+     FROM users u
+     WHERE u.department_id = ANY($1::int[])
+     ORDER BY u.last_name, u.first_name`,
+    [Array.from(headed)]
+  );
+  return rows.rows;
 };
 
 module.exports = {
@@ -576,4 +644,6 @@ module.exports = {
   resolveSilenceDays,
   collectLists,
   headedDepartmentIds,
+  canViewManagerDay,
+  listDayManagers,
 };

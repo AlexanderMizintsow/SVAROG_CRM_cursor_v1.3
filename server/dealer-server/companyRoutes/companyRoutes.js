@@ -521,6 +521,11 @@ GROUP BY
     } = req.body
 
     try {
+      const previous = await pool.query(
+        `SELECT COALESCE(regional_manager_id, mpp_id, mpr_id) AS owner_id
+         FROM companies WHERE id = $1`,
+        [id]
+      )
       // Обновляем данные компании
       const result = await pool.query(
         `UPDATE companies SET 
@@ -561,6 +566,13 @@ GROUP BY
        VALUES ($1, $2, $3)`,
           [id, newMppId, priorityLevel]
         )
+      }
+
+      const nextOwner = regional_manager_id || mpp_id || mpr_id || null
+      const previousOwner = previous.rows[0] ? previous.rows[0].owner_id : null
+      if (nextOwner && Number(nextOwner) !== Number(previousOwner)) {
+        const { transferCompanyCallWork } = require('../../CRM-server/callFollowup')
+        await transferCompanyCallWork(pool, id, Number(nextOwner))
       }
 
       res.json(result.rows[0])

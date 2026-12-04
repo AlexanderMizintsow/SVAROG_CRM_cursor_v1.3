@@ -75,9 +75,66 @@ const CallPlayer = ({ callId, userId }) => {
   );
 };
 
+const CallNote = ({ call, userId, onSaved }) => {
+  const [text, setText] = useState(call.description || "");
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await fetch(`${API_BASE_URL}5004/api/calls/${call.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          purpose_id: call.purpose_id || null,
+          description: text,
+          outcome: call.outcome || null,
+          reminder_id: call.reminder_id || null,
+          task_id: call.task_id || null,
+          user_id: userId,
+        }),
+      });
+      setEditing(false);
+      onSaved();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <Box className="description-section">
+        <Typography variant="body2" className="description-text">
+          {call.description || "Заметки нет"}
+        </Typography>
+        <button type="button" className="call-note-edit" onClick={() => setEditing(true)}>
+          Править заметку
+        </button>
+      </Box>
+    );
+  }
+
+  return (
+    <Box className="description-section">
+      <textarea
+        className="call-note-input"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
+      <button type="button" className="call-note-edit" disabled={saving} onClick={save}>
+        Сохранить
+      </button>
+    </Box>
+  );
+};
+
 const CallHistory = ({ companyId }) => {
   const { user } = useUserStore();
   const [calls, setCalls] = useState([]);
+  const [nextSteps, setNextSteps] = useState([]);
+  const [noteText, setNoteText] = useState("");
+  const [noteWhen, setNoteWhen] = useState("");
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -97,6 +154,7 @@ const CallHistory = ({ companyId }) => {
         if (response.ok) {
           const data = await response.json();
           setCalls(data.data);
+          setNextSteps(data.nextSteps || []);
           setPagination((prev) => ({
             ...prev,
             page: data.page,
@@ -246,18 +304,23 @@ const CallHistory = ({ companyId }) => {
     );
   }
 
-  if (calls.length === 0) {
-    return (
-      <Box textAlign="center" py={4}>
-        <Typography variant="h6" color="textSecondary">
-          История звонков пуста
-        </Typography>
-        <Typography variant="body2" color="textSecondary">
-          Для этой компании пока нет звонков
-        </Typography>
-      </Box>
-    );
-  }
+  const addNote = async (event) => {
+    event.preventDefault();
+    if (!user?.id || !noteText.trim()) return;
+    await fetch(`${API_BASE_URL}5004/api/call-notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: user.id,
+        companyId,
+        comment: noteText.trim(),
+        dateTime: noteWhen ? new Date(noteWhen).toISOString() : undefined,
+      }),
+    });
+    setNoteText("");
+    setNoteWhen("");
+    fetchCalls(pagination.page);
+  };
 
   return (
     <Box className="call-history-container">
@@ -265,7 +328,44 @@ const CallHistory = ({ companyId }) => {
         История звонков
       </Typography>
 
+      {nextSteps.length ? (
+        <Box className="call-next-steps">
+          {nextSteps.map((step) => (
+            <div key={step.id} className="call-next-step">
+              <strong>Перезвонить</strong>
+              <span>
+                {step.date_time
+                  ? new Date(step.date_time).toLocaleString("ru-RU")
+                  : "время не задано"}
+              </span>
+              <span>{step.manager_name || ""}</span>
+              {step.handed_from_name ? <span>от {step.handed_from_name}</span> : null}
+              <span>{step.comment}</span>
+            </div>
+          ))}
+        </Box>
+      ) : null}
+
+      <form className="call-next-form" onSubmit={addNote}>
+        <input
+          value={noteText}
+          onChange={(event) => setNoteText(event.target.value)}
+          placeholder="Заметка или перезвон без звонка"
+        />
+        <input
+          type="datetime-local"
+          value={noteWhen}
+          onChange={(event) => setNoteWhen(event.target.value)}
+        />
+        <button type="submit">Записать</button>
+      </form>
+
       <Box className="calls-grid">
+        {calls.length === 0 ? (
+          <Typography variant="body2" color="textSecondary">
+            Звонков пока нет. Перезвон можно записать сверху.
+          </Typography>
+        ) : null}
         {calls.map((call) => (
           <Card key={call.id} className="call-card" elevation={2}>
             <CardContent className="call-card-content">
@@ -478,23 +578,11 @@ const CallHistory = ({ companyId }) => {
                   )}
                 </Grid>
 
-                {/* Описание звонка */}
-                {call.description && (
-                  <Box className="description-section">
-                    <Box className="description-header">
-                      <Description className="description-icon" />
-                      <Typography
-                        variant="subtitle2"
-                        className="description-label"
-                      >
-                        Описание:
-                      </Typography>
-                    </Box>
-                    <Typography variant="body2" className="description-text">
-                      {call.description}
-                    </Typography>
-                  </Box>
-                )}
+                <CallNote
+                  call={call}
+                  userId={user?.id}
+                  onSaved={() => fetchCalls(pagination.page)}
+                />
               </Box>
             </CardContent>
           </Card>
