@@ -274,7 +274,7 @@ app.get('/app/statistics/stuff-types/:year?', async (req, res) => {
   }
 })
 
-const { loadCatalogs, searchOrders, withDb, attach, assertPeriod, normalizeBody } = require('./controllers/orderSampleController')
+const { loadCatalogs, searchOrders, searchMaterials, withDb, attach, assertPeriod, normalizeBody } = require('./controllers/orderSampleController')
 
 const SEARCH_COOLDOWN_MS = 10000
 const searchFinishedAt = new Map()
@@ -298,7 +298,7 @@ app.get('/app/order-sample/catalogs/:year?', async (req, res) => {
   }
 })
 
-app.post('/app/order-sample/search', async (req, res) => {
+const runOrderSampleSearch = async (req, res, searchFn) => {
   const key = searchUserKey(req)
   try {
     assertPeriod(normalizeBody(req.body || {}))
@@ -343,7 +343,7 @@ app.post('/app/order-sample/search', async (req, res) => {
       }
       return
     }
-    const result = await searchOrders(db, req.body || {}, () => closed)
+    const result = await searchFn(db, req.body || {}, () => closed)
     if (closed || res.writableEnded) return
     res.json({ result })
   } catch (error) {
@@ -357,6 +357,14 @@ app.post('/app/order-sample/search', async (req, res) => {
     searchInFlight.delete(key)
     searchFinishedAt.set(key, Date.now())
   }
+}
+
+app.post('/app/order-sample/search', (req, res) => {
+  runOrderSampleSearch(req, res, searchOrders)
+})
+
+app.post('/app/order-sample/materials', (req, res) => {
+  runOrderSampleSearch(req, res, searchMaterials)
 })
 
 registerApprovalOrderCheck(app, getDbOptions)

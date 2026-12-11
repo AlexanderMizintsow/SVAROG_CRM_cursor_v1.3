@@ -59,6 +59,7 @@ const asText = (value) => {
 }
 
 const asId = (value) => {
+  if (value === '' || value === null || value === undefined) return null
   const number = Number(value)
   if (!Number.isInteger(number) || number < 0 || number > 100000000) return null
   return number
@@ -371,6 +372,166 @@ const ITEM_SELECT = `
 const markExact = (conditions, exactText) =>
   (conditions || []).map((item) => ({ ...item, exact: Boolean(exactText) }))
 
+const pushDirectFields = (chunks, fieldMap, conditions) => {
+  groupFields(conditions, fieldMap).forEach((list, field) => {
+    const def = fieldMap[field]
+    const equals = list.filter((item) => item.mode !== 'except')
+    const excepts = list.filter((item) => item.mode === 'except')
+    if (equals.length) {
+      const matched = matchClause(def, equals)
+      if (matched) chunks.push(matched)
+    }
+    excepts.forEach((condition) => {
+      const excluded = exceptOne(def, condition)
+      if (excluded) chunks.push(excluded)
+    })
+  })
+}
+
+const stateDateExists = (body) => {
+  const from = `${body.dateFrom} 00:00:00`
+  const to = `${body.dateTo} 23:59:59`
+  const stateId = asId(body.orderStateId)
+  if (stateId !== null) {
+    return {
+      sql: `EXISTS (
+        SELECT 1 FROM ORDERSTATESREG r
+        WHERE r.ORDERID = o.ORDERID
+          AND r.ORDERSTATEID = ?
+          AND r.CHANGEDATE >= ?
+          AND r.CHANGEDATE < ?
+      )`,
+      params: [stateId, from, to],
+    }
+  }
+  return {
+    sql: `EXISTS (
+      SELECT 1 FROM ORDERSTATESREG r
+      WHERE r.ORDERID = o.ORDERID
+        AND r.ORDERSTATEID = o.ORDERSTATEID
+        AND r.CHANGEDATE >= ?
+        AND r.CHANGEDATE < ?
+    )`,
+    params: [from, to],
+  }
+}
+
+const materialOrderFilters = (body) => {
+  const chunks = [{ sql: 'o.DELETED = 0', params: [] }]
+  if (body.periodBy === 'state') {
+    chunks.push(stateDateExists(body))
+  } else {
+    if (body.dateFrom) {
+      chunks.push({ sql: 'o.DATECREATED >= ?', params: [`${body.dateFrom} 00:00:00`] })
+    }
+    if (body.dateTo) {
+      chunks.push({ sql: 'o.DATECREATED < ?', params: [`${body.dateTo} 23:59:59`] })
+    }
+  }
+  if (body.orderStatus !== '' && body.orderStatus !== null && body.orderStatus !== undefined) {
+    const status = asId(body.orderStatus)
+    if (status !== null) chunks.push({ sql: 'o.ORDERSTATUS = ?', params: [status] })
+  }
+  const orderNumber = asText(body.orderNumber)
+  if (orderNumber) chunks.push({ sql: 'o.ORDERNO CONTAINING ?', params: [orderNumber] })
+  if (body.periodBy !== 'state' || asId(body.orderStateId) === null) {
+    const stateId = asId(body.orderStateId)
+    if (stateId !== null) chunks.push({ sql: 'o.ORDERSTATEID = ?', params: [stateId] })
+  }
+  return chunks
+}
+
+const hasFields = (conditions, fieldMap) =>
+  (conditions || []).some((item) => fieldMap[item.field])
+
+const buildMaterialOrderIdsQuery = (body) => {
+  const { where, params } = flatten(materialOrderFilters(body))
+  return {
+    sql: `SELECT o.ORDERID FROM ORDERS o WHERE ${where}`,
+    params,
+  }
+}
+
+const buildMaterialsQuery = (body, orderIds) => {
+  const conditions = markExact(body.conditions, body.exactText)
+  const chunks = materialOrderFilters(body)
+  if (body.excludeAdditions !== false) {
+    chunks.push({ sql: 'oi.ISADDITION = 0', params: [] })
+  }
+  chunks.push({ sql: 'itd.CHILDID IS NULL', params: [] })
+  const colorIn = asId(body.materialColorIn)
+  if (colorIn !== null) chunks.push({ sql: 'itd.INCOLORID = ?', params: [colorIn] })
+  const colorOut = asId(body.materialColorOut)
+  if (colorOut !== null) chunks.push({ sql: 'itd.OUTCOLORID = ?', params: [colorOut] })
+  pushDirectFields(chunks, MODEL_FIELDS, conditions)
+  pushDirectFields(chunks, COMPONENT_FIELDS, conditions)
+  pushFieldGroup(chunks, GLASS_FIELDS, conditions, false, glassExists)
+
+  const needModels = hasFields(conditions, MODEL_FIELDS) || hasFields(conditions, GLASS_FIELDS)
+  const modelJoin = needModels
+    ? `
+      LEFT JOIN MODELS md ON md.ORDERITEMSID = oi.ORDERITEMSID AND md.MODELNO = itd.MODELNO
+      LEFT JOIN R_SYSTEMS prof ON prof.RSYSTEMID = md.SYSPROFID`
+    : ''
+  const useColors = Boolean(body.groupByColor || colorIn !== null || colorOut !== null)
+  const colorJoin = useColors
+    ? `
+      LEFT JOIN COLORS gcin ON gcin.COLORID = itd.INCOLORID
+      LEFT JOIN COLORS gcout ON gcout.COLORID = itd.OUTCOLORID`
+    : ''
+  const colorSelect = useColors
+    ? `,
+        gcin.TITLE AS COLOR_IN,
+        gcout.TITLE AS COLOR_OUT`
+    : ''
+  const colorGroup = useColors ? ', gcin.TITLE, gcout.TITLE' : ''
+
+  if (Array.isArray(orderIds) && orderIds.length) {
+    chunks.push({
+      sql: `o.ORDERID IN (${orderIds.map(() => '?').join(', ')})`,
+      params: orderIds,
+    })
+  }
+
+  const { where, params } = flatten(chunks)
+  return {
+    sql: `
+      SELECT
+        g.MARKING AS MARKING,
+        g.NAME AS STUFF_NAME,
+        m.SHORTNAME AS UNIT,
+        o.ORDERID,
+        o.ORDERNO,
+        o.DATECREATED,
+        o.ORDERSTATUS,
+        cc.NAME AS ORDER_NAME,
+        mgr.PERSONTITLE AS PERSON_TITLE,
+        mgr.PERSONLASTNAME AS PERSON_LAST,
+        mgr.PERSONNAME AS PERSON_FIRST,
+        mgr.PERSONMIDDLE AS PERSON_MIDDLE,
+        SUM(COALESCE(itd.QTY, 0) * COALESCE(oi.QTY, 1)) AS QTY_SHT,
+        SUM(COALESCE(itd.ALLVOLUME, 0) * COALESCE(oi.QTY, 1)) AS QTY_UNIT
+        ${colorSelect}
+      FROM ORDERS o
+      JOIN ORDERITEMS oi ON oi.ORDERID = o.ORDERID
+      JOIN ITEMSDETAIL itd ON itd.ORDERITEMSID = oi.ORDERITEMSID
+      JOIN STUFFS g ON g.ID = itd.GOODSID
+      JOIN MEASURE m ON m.MEASUREID = g.MEASUREID
+      ${modelJoin}
+      ${ORDER_PARTIES}
+      ${colorJoin}
+      WHERE ${where}
+      GROUP BY
+        g.MARKING, g.NAME, m.SHORTNAME,
+        o.ORDERID, o.ORDERNO, o.DATECREATED, o.ORDERSTATUS,
+        cc.NAME, mgr.PERSONTITLE, mgr.PERSONLASTNAME, mgr.PERSONNAME, mgr.PERSONMIDDLE
+        ${colorGroup}
+      ORDER BY g.MARKING, g.NAME, o.DATECREATED DESC, o.ORDERNO
+    `,
+    params,
+  }
+}
+
 const buildItemQuery = (body, orderIds) => {
   const source = orderIds
     ? (body.conditions || []).filter((item) => item.mode !== 'except')
@@ -413,4 +574,6 @@ const buildOrderQuery = (body) => {
 module.exports = {
   buildItemQuery,
   buildOrderQuery,
+  buildMaterialsQuery,
+  buildMaterialOrderIdsQuery,
 }

@@ -51,6 +51,7 @@ DELETE FROM project_sent_emails;
 TRUNCATE project_email_response_times;
 DELETE FROM global_task_final_solutions;
 DELETE FROM global_task_responsibles;
+DELETE FROM global_task_chat_files;
 DELETE FROM global_task_chat_messages;
 DELETE FROM action_global_task_comment;
 DELETE FROM global_task_history;

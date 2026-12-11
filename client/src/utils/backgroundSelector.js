@@ -12,13 +12,13 @@ export function getSeasonBackground() {
   if (month === 0) {
     return newYearBg // Январь
   } else if (month === 11 || month === 1) {
-    return springBg // Зима (декабрь, февраль)
+    return winterBg // Зима (декабрь, февраль)
   } else if (month >= 2 && month <= 4) {
     return springBg // Весна
   } else if (month === 5 || month === 6) {
-    return springBg // Лето (июнь, июль)
+    return summerBg // Лето (июнь, июль)
   } else if (month === 7) {
-    return springBg // Август
+    return forestSummerBg // Август
   } else {
     return autumnBg // Осень (сентябрь, октябрь, ноябрь)
   }

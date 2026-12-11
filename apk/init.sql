@@ -754,6 +754,23 @@ ALTER TABLE global_task_chat_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTA
 ALTER TABLE global_task_chat_messages ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE global_task_chat_messages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP NULL;
 
+CREATE TABLE IF NOT EXISTS global_task_chat_files (
+    id SERIAL PRIMARY KEY,
+    message_id INTEGER NOT NULL REFERENCES global_task_chat_messages(id) ON DELETE CASCADE,
+    global_task_id INTEGER NOT NULL REFERENCES global_tasks(id) ON DELETE CASCADE,
+    original_name VARCHAR(255) NOT NULL,
+    server_filename VARCHAR(255) NOT NULL,
+    file_path VARCHAR(500) NOT NULL,
+    file_size BIGINT NOT NULL,
+    file_type VARCHAR(100) NOT NULL,
+    is_image BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    sender_id INTEGER NOT NULL,
+    sender_name VARCHAR(255) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_global_task_chat_files_message_id ON global_task_chat_files(message_id);
+CREATE INDEX IF NOT EXISTS idx_global_task_chat_files_global_task_id ON global_task_chat_files(global_task_id);
+
 -- Комментарии при действиях. Например если провал, то запросить комментарий о причине провала
 CREATE TABLE action_global_task_comment (
   id SERIAL PRIMARY KEY,

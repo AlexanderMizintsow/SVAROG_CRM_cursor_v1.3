@@ -124,6 +124,7 @@ const {
   checkOverdueTasks,
   addChatFile,
   getChatFilesByTaskId,
+  addGlobalTaskChatFiles,
 } = require('./tasksController/tasksController')
 
 // Подключение userController
@@ -905,6 +906,7 @@ app.delete(
   '/api/global-tasks/chat/:globalTaskId/:messageId',
   deleteChatMessage(dbPool, io)
 )
+app.post('/api/global-task-chat-files/add', addGlobalTaskChatFiles(dbPool, io))
 
 app.get('/api/global-task/:globalTaskId/history', getGlobalTaskHistory(dbPool))
 app.post('/api/global-task/:globalTaskId/history', updateGlobalTaskHistory(dbPool))

@@ -13,6 +13,29 @@ import KnowledgeLinkPicker from '../../../../knowledgeBase/KnowledgeLinkPicker'
 import { buildKnowledgePlainMarker } from '../../../../knowledgeBase/knowledgeLinkUtils'
 import { makeChatKnowledgeRenderer } from '../../../../knowledgeBase/chatKnowledgeText'
 import PresenceDot from '../../../../../components/presenceDot/PresenceDot'
+import ChatFileUploader from '../../../Task/subcomponents/chatTaskModal/ChatFileUploader'
+import ChatFileViewer from '../../../Task/subcomponents/chatTaskModal/ChatFileViewer'
+
+async function fingerprintArrayBuffer(arrayBuffer) {
+  const subtle = typeof window !== 'undefined' ? window.crypto?.subtle : undefined
+  if (subtle && typeof subtle.digest === 'function') {
+    try {
+      const hash = await subtle.digest('SHA-256', arrayBuffer)
+      return Array.from(new Uint8Array(hash))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+    } catch {
+      /* ниже fallback */
+    }
+  }
+  const u8 = new Uint8Array(arrayBuffer)
+  let h = 2166136261 >>> 0
+  for (let i = 0; i < u8.length; i++) {
+    h ^= u8[i]
+    h = Math.imul(h, 16777619) >>> 0
+  }
+  return `fnv${(h >>> 0).toString(16).padStart(8, '0')}${u8.length.toString(16).padStart(8, '0')}`
+}
 
 const GlobalTaskChat = ({
   onClick,
@@ -39,6 +62,8 @@ const GlobalTaskChat = ({
   const [savingEdit, setSavingEdit] = useState(false)
   const [messagePendingDelete, setMessagePendingDelete] = useState(null)
   const [deletingMessage, setDeletingMessage] = useState(false)
+  const [isUploading, setIsUploading] = useState(false)
+  const [isProcessingPaste, setIsProcessingPaste] = useState(false)
   const messageRefs = useRef({})
   const pendingComposerCaretRef = useRef(null)
 
@@ -54,7 +79,11 @@ const GlobalTaskChat = ({
     setMessages((prev) =>
       prev.map((msg) => {
         if (Number(msg.id) === Number(updated.id)) {
-          return { ...msg, ...updated }
+          return {
+            ...msg,
+            ...updated,
+            files: Array.isArray(updated.files) ? updated.files : msg.files || [],
+          }
         }
         return msg
       })
@@ -72,7 +101,13 @@ const GlobalTaskChat = ({
       messagesGlobalTaskById: {
         ...store.messagesGlobalTaskById,
         [cacheKey]: cached.map((msg) =>
-          Number(msg.id) === Number(updated.id) ? { ...msg, ...updated } : msg
+          Number(msg.id) === Number(updated.id)
+            ? {
+                ...msg,
+                ...updated,
+                files: Array.isArray(updated.files) ? updated.files : msg.files || [],
+              }
+            : msg
         ),
       },
     })
@@ -248,10 +283,156 @@ const GlobalTaskChat = ({
     ta.scrollTop = ta.scrollHeight
   }, [inputText])
 
+  const senderDisplayName =
+    user?.first_name && user?.last_name
+      ? `${user.first_name} ${user.last_name}`
+      : 'Пользователь'
+
+  const handleSendAttachments = useCallback(
+    async (files, kind) => {
+      if (!files || files.length === 0) return
+      const activeGlobalTaskId = globalTaskIdRef.current
+      if (activeGlobalTaskId == null || activeGlobalTaskId === '' || !userId) return
+
+      setIsUploading(true)
+      try {
+        const formData = new FormData()
+        files.forEach((file) => formData.append('files', file))
+        formData.append('taskId', activeGlobalTaskId)
+        formData.append('senderId', userId)
+        formData.append('senderName', senderDisplayName)
+
+        const uploadResponse = await axios.post(`${API_BASE_URL}5000/api/upload`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+        const fileUrls = uploadResponse.data?.fileUrls || []
+        if (!fileUrls.length) {
+          throw new Error('Сервер не вернул пути к файлам')
+        }
+
+        const caption =
+          kind === 'images'
+            ? `Отправлено ${files.length} изображений: ${files.map((f) => f.name).join(', ')}`
+            : `Отправлено ${files.length} файл(ов): ${files.map((f) => f.name).join(', ')}`
+
+        const chatResponse = await axios.post(`${API_BASE_URL}5000/api/global-tasks/chat`, {
+          globalTaskId: activeGlobalTaskId,
+          userId,
+          text: caption,
+          title,
+          repliedToMessageId: replyingTo ? replyingTo.id : null,
+        })
+
+        const messageId = chatResponse.data?.id
+        if (messageId) {
+          await axios.post(`${API_BASE_URL}5000/api/global-task-chat-files/add`, {
+            message_id: messageId,
+            global_task_id: activeGlobalTaskId,
+            sender_id: userId,
+            sender_name: senderDisplayName,
+            files: files.map((file, index) => ({
+              original_name: file.name,
+              server_filename: String(fileUrls[index] || '').split('/').pop(),
+              file_path: fileUrls[index],
+              file_size: file.size,
+              file_type: file.type,
+              is_image: kind === 'images' || file.type.startsWith('image/'),
+            })),
+          })
+        }
+
+        if (String(globalTaskIdRef.current) === String(activeGlobalTaskId)) {
+          await fetchMessages(activeGlobalTaskId)
+          setReplyingTo(null)
+        }
+      } catch (error) {
+        console.error('Ошибка при отправке вложений в чат проекта:', error)
+        alert(
+          'Ошибка при отправке файлов: ' + (error.response?.data?.error || error.message)
+        )
+      } finally {
+        setIsUploading(false)
+      }
+    },
+    [userId, senderDisplayName, title, replyingTo, fetchMessages]
+  )
+
+  const handleSendImages = useCallback(
+    async (images) => {
+      if (!images || images.length === 0) return
+
+      const imageHashes = await Promise.all(
+        images.map(async (image) => {
+          const arrayBuffer = await image.arrayBuffer()
+          return fingerprintArrayBuffer(arrayBuffer)
+        })
+      )
+
+      const recentMessages = messages.slice(-5)
+      const hasDuplicate = recentMessages.some((message) => {
+        if (!message.files || message.files.length === 0) return false
+        return message.files.some((file) => {
+          if (file.name && String(file.name).startsWith('screenshot-')) {
+            return imageHashes.some((hash) => String(file.name).includes(hash.substring(0, 8)))
+          }
+          return false
+        })
+      })
+      if (hasDuplicate) {
+        console.warn('Предотвращена отправка дублирующегося изображения')
+        return
+      }
+
+      await handleSendAttachments(images, 'images')
+    },
+    [messages, handleSendAttachments]
+  )
+
+  const handleSendFiles = useCallback(
+    async (files) => {
+      await handleSendAttachments(files, 'files')
+    },
+    [handleSendAttachments]
+  )
+
+  const handlePaste = useCallback(
+    async (event) => {
+      if (isProcessingPaste || isUploading) return
+      setIsProcessingPaste(true)
+      try {
+        const items = event.clipboardData?.items
+        if (!items) return
+
+        const imageFiles = []
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]
+          if (item.type.startsWith('image/')) {
+            const file = item.getAsFile()
+            if (file) {
+              const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+              imageFiles.push(new File([file], `screenshot-${timestamp}.png`, { type: file.type }))
+            }
+          }
+        }
+
+        if (imageFiles.length > 0) {
+          event.preventDefault()
+          await handleSendImages(imageFiles)
+        }
+      } catch (e) {
+        console.error('Ошибка при вставке изображения:', e)
+      } finally {
+        setIsProcessingPaste(false)
+      }
+    },
+    [isProcessingPaste, isUploading, handleSendImages]
+  )
+
   const handleSendMessage = async () => {
     const trimmedText = inputText.trim()
     const activeGlobalTaskId = globalTaskIdRef.current
     if (trimmedText === '' || activeGlobalTaskId == null || activeGlobalTaskId === '') return
+    if (isUploading) return
 
     const newMessage = {
       globalTaskId: activeGlobalTaskId,
@@ -403,6 +584,11 @@ const GlobalTaskChat = ({
             {!isDeleted && msg.edited_at ? (
               <div className="message-edited-label">редактировано</div>
             ) : null}
+            {!isDeleted && Array.isArray(msg.files) && msg.files.length > 0 ? (
+              <div className="message-files">
+                <ChatFileViewer files={msg.files} messageId={msg.id} />
+              </div>
+            ) : null}
           </>
         )}
         <div className="message-footer">
@@ -475,6 +661,7 @@ const GlobalTaskChat = ({
             </div>
             <div>
               <h2 className="title-chat">Проектный чат</h2>
+              <p className="paste-tip">Ctrl+V для скриншота</p>
               <p className="subtitle">
                 Обсуждение проекта:{' '}
                 <button
@@ -536,6 +723,11 @@ const GlobalTaskChat = ({
             </div>
           )}
           <div className="input-container">
+            <ChatFileUploader
+              onSendFiles={handleSendFiles}
+              onSendImages={handleSendImages}
+              isUploading={isUploading}
+            />
             <div className="input-wrapper">
               <textarea
                 ref={textareaRef}
@@ -553,8 +745,10 @@ const GlobalTaskChat = ({
                     }
                   }
                 }}
+                onPaste={handlePaste}
                 rows={2}
                 style={{ resize: 'none', whiteSpace: 'pre-wrap' }}
+                disabled={isUploading}
               />
 
               {showEmojiPicker && (
@@ -577,7 +771,12 @@ const GlobalTaskChat = ({
             >
               <i className="far fa-smile" style={{ fontSize: '24px' }}></i>
             </button>
-            <button className="send-btn" onClick={handleSendMessage}>
+            <button
+              className="send-btn"
+              onClick={handleSendMessage}
+              disabled={isUploading}
+              title={isUploading ? 'Отправка...' : 'Отправить'}
+            >
               <FaRegPaperPlane style={{ fontSize: '21px' }} />
             </button>
           </div>

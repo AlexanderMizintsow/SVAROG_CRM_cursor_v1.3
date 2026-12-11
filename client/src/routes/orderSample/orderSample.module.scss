@@ -151,6 +151,31 @@
   }
 }
 
+.exactAlone {
+  margin: 0 0 12px;
+}
+
+.materialOptions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(160px, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+  margin: 0 0 16px;
+
+  label:not(.exact) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    color: #5d6b7c;
+  }
+
+  .exact {
+    margin-left: 0;
+    height: 40px;
+  }
+}
+
 .note {
   margin: 0 0 12px;
   color: #5d6b7c;
@@ -451,6 +476,72 @@
   color: #5d6b7c;
 }
 
+.tableWrap {
+  margin-top: 14px;
+  overflow: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+
+  th,
+  td {
+    padding: 10px 12px;
+    text-align: left;
+    border-bottom: 1px solid #eef2f6;
+    vertical-align: top;
+  }
+
+  th {
+    color: #5d6b7c;
+    font-weight: 600;
+    font-size: 12px;
+  }
+
+  td:nth-last-child(-n + 3) {
+    white-space: nowrap;
+  }
+}
+
+.linkButton {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #2f6fed;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.linkButton:hover {
+  text-decoration: underline;
+}
+
+.nested td {
+  background: #f8fafc;
+  padding: 0;
+}
+
+.nestedList {
+  list-style: none;
+  margin: 0;
+  padding: 8px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    align-items: center;
+    color: #3d4b5c;
+    font-size: 13px;
+  }
+}
+
 :global(html.dark) {
   .page {
     color: #e7ecf3;
@@ -501,6 +592,30 @@
     color: #d5deea;
   }
 
+  .table {
+
+    th,
+    td {
+      border-bottom-color: #3c4658;
+    }
+
+    th {
+      color: #a8b3c2;
+    }
+  }
+
+  .nested td {
+    background: #232a38;
+  }
+
+  .nestedList li {
+    color: #d5deea;
+  }
+
+  .materialOptions label:not(.exact) {
+    color: #a8b3c2;
+  }
+
   .status {
     background: #243656;
     color: #d6e4ff;
@@ -527,7 +642,8 @@
 
 @media (max-width: 1100px) {
   .filters,
-  .condition {
+  .condition,
+  .materialOptions {
     grid-template-columns: 1fr;
   }
 }

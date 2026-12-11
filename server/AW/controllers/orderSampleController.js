@@ -1,5 +1,5 @@
 const Firebird = require('node-firebird')
-const { buildItemQuery, buildOrderQuery } = require('../orderSampleQuery')
+const { buildItemQuery, buildOrderQuery, buildMaterialsQuery, buildMaterialOrderIdsQuery } = require('../orderSampleQuery')
 
 const STATUS_LABELS = {
   0: 'Создан',
@@ -71,6 +71,12 @@ const normalizeBody = (body) => {
     orderStatus: body.orderStatus === '' || body.orderStatus === undefined ? '' : body.orderStatus,
     scope: body.scope === 'order' ? 'order' : 'item',
     exactText: body.exactText === true,
+    periodBy: body.periodBy === 'state' ? 'state' : 'created',
+    orderStateId: body.orderStateId === '' || body.orderStateId === undefined ? '' : body.orderStateId,
+    excludeAdditions: body.excludeAdditions !== false,
+    groupByColor: body.groupByColor === true,
+    materialColorIn: body.materialColorIn === '' || body.materialColorIn === undefined ? '' : body.materialColorIn,
+    materialColorOut: body.materialColorOut === '' || body.materialColorOut === undefined ? '' : body.materialColorOut,
     conditions: conditions.map((item) => ({
       field: String(item.field || ''),
       mode: item.mode === 'except' ? 'except' : 'eq',
@@ -116,6 +122,16 @@ const loadCatalogs = async (db) => {
     `SELECT ID, NAME FROM R_BASES
      WHERE COALESCE(DELETED, 0) = 0 ORDER BY NAME`
   )
+  let orderStates = []
+  try {
+    orderStates = await query(
+      db,
+      `SELECT ORDERSTATEID AS ID, NAME FROM ORDERSTATES
+       WHERE COALESCE(DELETED, 0) = 0 ORDER BY NAME`
+    )
+  } catch (err) {
+    orderStates = []
+  }
 
   const mapList = (rows) =>
     rows.map((row) => ({ id: row.ID, name: row.NAME || '' })).filter((row) => row.name)
@@ -128,6 +144,7 @@ const loadCatalogs = async (db) => {
     itemTypes: mapList(itemTypes),
     stuffTypes: mapList(stuffTypes),
     bases: mapList(bases),
+    orderStates: mapList(orderStates),
   }
 }
 
@@ -202,6 +219,119 @@ const searchOrders = async (db, body, isCancelled) => {
   }
 }
 
+const roundAmount = (value) => {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return 0
+  return Math.round(number * 10000) / 10000
+}
+
+const materialKey = (row) =>
+  [row.marking, row.name, row.unit, row.colorIn || '', row.colorOut || ''].join('\u0001')
+
+const groupMaterials = (rows) => {
+  const map = new Map()
+  rows.forEach((row) => {
+    const key = materialKey(row)
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        marking: row.marking,
+        name: row.name,
+        unit: row.unit,
+        colorIn: row.colorIn,
+        colorOut: row.colorOut,
+        qtySht: 0,
+        qtyUnit: 0,
+        orders: [],
+      })
+    }
+    const material = map.get(key)
+    material.qtySht += row.qtySht
+    material.qtyUnit += row.qtyUnit
+    material.orders.push({
+      orderId: row.orderId,
+      orderNumber: row.orderNumber,
+      orderName: row.orderName,
+      managerName: row.managerName,
+      dateCreated: row.dateCreated,
+      orderStatus: row.orderStatus,
+      statusLabel: row.statusLabel,
+      qtySht: row.qtySht,
+      qtyUnit: row.qtyUnit,
+    })
+  })
+  return Array.from(map.values()).map((material) => ({
+    ...material,
+    qtySht: roundAmount(material.qtySht),
+    qtyUnit: roundAmount(material.qtyUnit),
+    orderCount: material.orders.length,
+    orders: material.orders.map((order) => ({
+      ...order,
+      qtySht: roundAmount(order.qtySht),
+      qtyUnit: roundAmount(order.qtyUnit),
+    })),
+  }))
+}
+
+const totalsOf = (materials) => {
+  const byUnit = {}
+  let qtySht = 0
+  materials.forEach((material) => {
+    qtySht += material.qtySht
+    const unit = material.unit || 'ед.'
+    byUnit[unit] = roundAmount((byUnit[unit] || 0) + material.qtyUnit)
+  })
+  return {
+    materialCount: materials.length,
+    orderCount: new Set(materials.flatMap((material) => material.orders.map((order) => order.orderId))).size,
+    qtySht: roundAmount(qtySht),
+    qtyByUnit: byUnit,
+  }
+}
+
+const personName = (row) => {
+  const title = String(row.PERSON_TITLE || '').trim()
+  if (title) return title
+  return [row.PERSON_LAST, row.PERSON_FIRST, row.PERSON_MIDDLE].map((part) => String(part || '').trim()).filter(Boolean).join(' ')
+}
+
+const mapMaterialRow = (row) => ({
+  marking: row.MARKING || '',
+  name: row.STUFF_NAME || '',
+  unit: row.UNIT || '',
+  colorIn: row.COLOR_IN || '',
+  colorOut: row.COLOR_OUT || '',
+  orderId: row.ORDERID,
+  orderNumber: row.ORDERNO || '',
+  orderName: row.ORDER_NAME || '',
+  managerName: personName(row),
+  dateCreated: row.DATECREATED || null,
+  orderStatus: row.ORDERSTATUS,
+  statusLabel: STATUS_LABELS[row.ORDERSTATUS] || 'Неизвестно',
+  qtySht: Number(row.QTY_SHT) || 0,
+  qtyUnit: Number(row.QTY_UNIT) || 0,
+})
+
+const searchMaterials = async (db, body, isCancelled) => {
+  const filters = normalizeBody(body)
+  assertPeriod(filters)
+  if (isCancelled?.()) throw cancelledError()
+  const idsBuilt = buildMaterialOrderIdsQuery(filters)
+  const idRows = await query(db, idsBuilt.sql, idsBuilt.params, isCancelled)
+  const orderIds = idRows.map((row) => row.ORDERID).filter((id) => id != null)
+  if (!orderIds.length) {
+    return { scope: 'materials', materials: [], totals: totalsOf([]) }
+  }
+  const built = buildMaterialsQuery(filters, orderIds)
+  const rows = await query(db, built.sql, built.params, isCancelled)
+  const materials = groupMaterials(rows.map(mapMaterialRow))
+  return {
+    scope: 'materials',
+    materials,
+    totals: totalsOf(materials),
+  }
+}
+
 const groupOrders = (rows) => {
   const map = new Map()
   rows.forEach((row) => {
@@ -231,6 +361,7 @@ const groupOrders = (rows) => {
 module.exports = {
   loadCatalogs,
   searchOrders,
+  searchMaterials,
   withDb,
   attach,
   assertPeriod,

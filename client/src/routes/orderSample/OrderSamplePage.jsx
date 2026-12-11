@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import axios from 'axios'
 import { MdHelpOutline, MdAdd, MdClose } from 'react-icons/md'
 import { RiFileExcel2Line } from 'react-icons/ri'
@@ -6,7 +6,7 @@ import { BsFiletypePdf } from 'react-icons/bs'
 import { API_BASE_URL } from '../../../config.js'
 import useUserStore from '../../store/userStore'
 import { ORDER_STATUSES, fieldById, fieldGroups } from './orderSampleFields'
-import { exportOrdersExcel, exportOrdersPdf, flattenOrders } from './orderSampleExport'
+import { exportOrdersExcel, exportOrdersPdf, flattenOrders, exportMaterialsExcel, exportMaterialsPdf } from './orderSampleExport'
 import HelpModalOrderSample from './HelpModalOrderSample'
 import styles from './orderSample.module.scss'
 
@@ -18,6 +18,7 @@ const emptyCatalogs = {
   itemTypes: [],
   stuffTypes: [],
   bases: [],
+  orderStates: [],
 }
 
 const today = () => {
@@ -62,6 +63,20 @@ const formatDate = (value) => {
   return date.toLocaleDateString('ru-RU')
 }
 
+const formatAmount = (value) => {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '0'
+  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 }).format(number)
+}
+
+const formatTotals = (totals) => {
+  if (!totals) return ''
+  const units = Object.entries(totals.qtyByUnit || {})
+    .map(([unit, qty]) => `${formatAmount(qty)} ${unit}`)
+    .join(' · ')
+  return `${totals.materialCount} арт. · ${totals.orderCount} зак. · ${formatAmount(totals.qtySht)} шт${units ? ` · ${units}` : ''}`
+}
+
 const CatalogSelect = ({ options, value, onChange, placeholder }) => {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
@@ -89,7 +104,7 @@ const CatalogSelect = ({ options, value, onChange, placeholder }) => {
         <ul className={styles.catalogList}>
           {filtered.length === 0 && <li className={styles.catalogEmpty}>Ничего не найдено</li>}
           {filtered.map((item) => (
-            <li key={item.id}>
+            <li key={item.id === '' || item.id == null ? 'any' : item.id}>
               <button
                 type="button"
                 onMouseDown={(event) => event.preventDefault()}
@@ -119,11 +134,21 @@ const OrderSamplePage = () => {
   const [orderNumber, setOrderNumber] = useState('')
   const [orderStatus, setOrderStatus] = useState('')
   const [scope, setScope] = useState('item')
+  const [resultMode, setResultMode] = useState('orders')
+  const [periodBy, setPeriodBy] = useState('created')
+  const [orderStateId, setOrderStateId] = useState('')
+  const [excludeAdditions, setExcludeAdditions] = useState(true)
+  const [groupByColor, setGroupByColor] = useState(false)
+  const [materialColorIn, setMaterialColorIn] = useState('')
+  const [materialColorOut, setMaterialColorOut] = useState('')
   const [exactText, setExactText] = useState(false)
   const [conditions, setConditions] = useState([])
   const [catalogs, setCatalogs] = useState(emptyCatalogs)
   const [catalogError, setCatalogError] = useState('')
   const [orders, setOrders] = useState(null)
+  const [materials, setMaterials] = useState(null)
+  const [materialTotals, setMaterialTotals] = useState(null)
+  const [openMaterials, setOpenMaterials] = useState({})
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
@@ -148,7 +173,7 @@ const OrderSamplePage = () => {
       try {
         const response = await axios.get(`${API_BASE_URL}5005/app/order-sample/catalogs/${year}`)
         if (!cancelled) {
-          setCatalogs(response.data.result || emptyCatalogs)
+          setCatalogs({ ...emptyCatalogs, ...(response.data.result || {}) })
           setCatalogError('')
         }
       } catch (err) {
@@ -165,6 +190,7 @@ const OrderSamplePage = () => {
   }, [year])
 
   const groups = useMemo(() => fieldGroups(), [])
+  const showColor = groupByColor || Boolean(materialColorIn) || Boolean(materialColorOut)
 
   const updateCondition = (key, patch) => {
     setConditions((prev) => prev.map((item) => (item.key === key ? { ...item, ...patch } : item)))
@@ -189,33 +215,50 @@ const OrderSamplePage = () => {
     setLoading(true)
     setError('')
     try {
-      const response = await axios.post(
-        `${API_BASE_URL}5005/app/order-sample/search`,
-        {
-          year,
-          dateFrom,
-          dateTo,
-          orderNumber,
-          orderStatus,
-          scope,
-          exactText,
-          userId,
-          conditions: conditions.map(({ field, mode, value, valueTo }) => ({
-            field,
-            mode,
-            value,
-            valueTo,
-          })),
-        },
-        { signal: controller.signal }
-      )
+      const payload = {
+        year,
+        dateFrom,
+        dateTo,
+        orderNumber,
+        orderStatus,
+        scope,
+        exactText,
+        userId,
+        periodBy,
+        orderStateId,
+        excludeAdditions,
+        groupByColor,
+        materialColorIn,
+        materialColorOut,
+        conditions: conditions.map(({ field, mode, value, valueTo }) => ({
+          field,
+          mode,
+          value,
+          valueTo,
+        })),
+      }
+      const path = resultMode === 'materials' ? 'materials' : 'search'
+      const response = await axios.post(`${API_BASE_URL}5005/app/order-sample/${path}`, payload, {
+        signal: controller.signal,
+      })
       const result = response.data.result
-      setOrders(result.orders || [])
-      setOpenOrders({})
+      if (resultMode === 'materials') {
+        setMaterials(result.materials || [])
+        setMaterialTotals(result.totals || null)
+        setOpenMaterials({})
+        setOrders(null)
+      } else {
+        setOrders(result.orders || [])
+        setOpenOrders({})
+        setMaterials(null)
+        setMaterialTotals(null)
+      }
       setCooldownUntil(Date.now() + SEARCH_PAUSE_MS)
     } catch (err) {
       if (controller.signal.aborted || err.code === 'ERR_CANCELED') return
       setOrders(null)
+      setMaterials(null)
+      setMaterialTotals(null)
       const message = err.response?.data?.message || 'Не удалось выполнить выборку'
       setError(message)
       if (err.response?.status === 429) setCooldownUntil(Date.now() + SEARCH_PAUSE_MS)
@@ -293,7 +336,7 @@ const OrderSamplePage = () => {
       <header className={styles.header}>
         <div>
           <h1>Выборка заказов</h1>
-          <p>Поиск заказов Альтавин по параметрам изделия и составу</p>
+          <p>Поиск заказов Альтавин по параметрам изделия и сводка по артикулам состава</p>
         </div>
         <button type="button" className={styles.helpButton} onClick={() => setHelpOpen(true)}>
           <MdHelpOutline />
@@ -339,14 +382,102 @@ const OrderSamplePage = () => {
         </div>
 
         <div className={styles.scope}>
-          <span>Искать</span>
-          <button type="button" className={scope === 'item' ? styles.scopeOn : ''} onClick={() => setScope('item')}>
-            В одном изделии
+          <span>Результат</span>
+          <button
+            type="button"
+            className={resultMode === 'orders' ? styles.scopeOn : ''}
+            onClick={() => setResultMode('orders')}
+          >
+            Заказы
           </button>
-          <button type="button" className={scope === 'order' ? styles.scopeOn : ''} onClick={() => setScope('order')}>
-            В заказе целиком
+          <button
+            type="button"
+            className={resultMode === 'materials' ? styles.scopeOn : ''}
+            onClick={() => setResultMode('materials')}
+          >
+            Материалы
           </button>
-          <label className={styles.exact}>
+        </div>
+
+        {resultMode === 'materials' && (
+          <div className={styles.materialOptions}>
+            <label>
+              Период по
+              <select className={styles.input} value={periodBy} onChange={(event) => setPeriodBy(event.target.value)}>
+                <option value="created">Дате создания заказа</option>
+                <option value="state">Дате перехода в состояние</option>
+              </select>
+            </label>
+            <label>
+              Состояние
+              <select className={styles.input} value={orderStateId} onChange={(event) => setOrderStateId(event.target.value)}>
+                <option value="">Любое</option>
+                {(catalogs.orderStates || []).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Цвет внутри
+              <CatalogSelect
+                options={[{ id: '', name: 'Любой' }, ...(catalogs.colors || [])]}
+                value={materialColorIn}
+                placeholder="Любой"
+                onChange={setMaterialColorIn}
+              />
+            </label>
+            <label>
+              Цвет снаружи
+              <CatalogSelect
+                options={[{ id: '', name: 'Любой' }, ...(catalogs.colors || [])]}
+                value={materialColorOut}
+                placeholder="Любой"
+                onChange={setMaterialColorOut}
+              />
+            </label>
+            <label className={styles.exact}>
+              <input
+                type="checkbox"
+                checked={excludeAdditions}
+                onChange={(event) => setExcludeAdditions(event.target.checked)}
+              />
+              Без доп. позиций
+            </label>
+            <label className={styles.exact}>
+              <input
+                type="checkbox"
+                checked={groupByColor}
+                onChange={(event) => setGroupByColor(event.target.checked)}
+              />
+              С учётом цвета
+            </label>
+          </div>
+        )}
+
+        {resultMode === 'orders' && (
+          <div className={styles.scope}>
+            <span>Искать</span>
+            <button type="button" className={scope === 'item' ? styles.scopeOn : ''} onClick={() => setScope('item')}>
+              В одном изделии
+            </button>
+            <button type="button" className={scope === 'order' ? styles.scopeOn : ''} onClick={() => setScope('order')}>
+              В заказе целиком
+            </button>
+            <label className={styles.exact}>
+              <input
+                type="checkbox"
+                checked={exactText}
+                onChange={(event) => setExactText(event.target.checked)}
+              />
+              Точное совпадение текста
+            </label>
+          </div>
+        )}
+
+        {resultMode === 'materials' && (
+          <label className={`${styles.exact} ${styles.exactAlone}`}>
             <input
               type="checkbox"
               checked={exactText}
@@ -354,7 +485,7 @@ const OrderSamplePage = () => {
             />
             Точное совпадение текста
           </label>
-        </div>
+        )}
 
         {catalogError && <p className={styles.note}>{catalogError}</p>}
 
@@ -509,6 +640,102 @@ const OrderSamplePage = () => {
               )
             })}
           </ul>
+        </section>
+      )}
+
+      {materials && (
+        <section className={styles.results}>
+          <div className={styles.resultsHead}>
+            <div>
+              <h2>Сводка по материалам</h2>
+              <p>{formatTotals(materialTotals)}</p>
+            </div>
+            <div className={styles.exports}>
+              <button type="button" disabled={!materials.length} onClick={() => exportMaterialsExcel(materials, formatDate)}>
+                <RiFileExcel2Line />
+                Excel
+              </button>
+              <button type="button" disabled={!materials.length} onClick={() => exportMaterialsPdf(materials)}>
+                <BsFiletypePdf />
+                PDF
+              </button>
+            </div>
+          </div>
+
+          {materials.length === 0 && <p className={styles.note}>По этим условиям материалов нет.</p>}
+
+          {materials.length > 0 && (
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Артикул</th>
+                    <th>Название</th>
+                    <th>Ед.</th>
+                    {showColor && <th>Цвет</th>}
+                    <th>Кол-во, шт</th>
+                    <th>Объём</th>
+                    <th>Заказов</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {materials.map((material) => {
+                    const opened = openMaterials[material.key]
+                    return (
+                      <Fragment key={material.key}>
+                        <tr>
+                          <td>
+                            <button
+                              type="button"
+                              className={styles.linkButton}
+                              onClick={() =>
+                                setOpenMaterials((prev) => ({ ...prev, [material.key]: !prev[material.key] }))
+                              }
+                            >
+                              {material.marking || '—'}
+                            </button>
+                          </td>
+                          <td>{material.name || '—'}</td>
+                          <td>{material.unit || '—'}</td>
+                          {showColor && (
+                            <td>
+                              {material.colorIn || '—'} / {material.colorOut || '—'}
+                            </td>
+                          )}
+                          <td>{formatAmount(material.qtySht)}</td>
+                          <td>
+                            {formatAmount(material.qtyUnit)} {material.unit}
+                          </td>
+                          <td>{material.orderCount}</td>
+                        </tr>
+                        {opened && (
+                          <tr className={styles.nested}>
+                            <td colSpan={showColor ? 7 : 6}>
+                              <ul className={styles.nestedList}>
+                                {material.orders.map((order) => (
+                                  <li key={`${material.key}-${order.orderId}`}>
+                                    <span>
+                                      № {order.orderNumber} · {order.orderName || 'Без наименования'}
+                                    </span>
+                                    <span>{order.managerName || '—'}</span>
+                                    <span>{formatDate(order.dateCreated)}</span>
+                                    <span className={styles.status}>{order.statusLabel}</span>
+                                    <span>
+                                      {formatAmount(order.qtySht)} шт · {formatAmount(order.qtyUnit)} {material.unit}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       )}
 

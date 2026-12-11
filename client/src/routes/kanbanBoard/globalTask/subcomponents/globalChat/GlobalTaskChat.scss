@@ -406,10 +406,29 @@
   border-top: 1px solid #374151; // border-gray-600
 }
 
+.paste-tip {
+  margin: 0.15rem 0 0;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
 .input-container {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+.input-container .chat-file-uploader {
+  flex-shrink: 0;
+}
+
+.message-content .message-files {
+  margin-top: 0.4rem;
+}
+
+.send-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .attach-btn,

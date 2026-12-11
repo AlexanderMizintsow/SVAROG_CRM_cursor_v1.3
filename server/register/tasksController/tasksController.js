@@ -4452,6 +4452,55 @@ function formatProjectChatMessage(row) {
         : row.replied_text
       : row.replied_text,
     replied_is_deleted: row.replied_id ? repliedDeleted : undefined,
+    files: Array.isArray(row.files) ? row.files : [],
+  }
+}
+
+function mapProjectChatFile(row) {
+  return {
+    id: row.id,
+    message_id: row.message_id,
+    global_task_id: row.global_task_id,
+    original_name: row.original_name,
+    name: row.original_name,
+    server_filename: row.server_filename,
+    file_path: row.file_path,
+    file_size: row.file_size,
+    size: row.file_size,
+    file_type: row.file_type,
+    type: row.file_type,
+    is_image: row.is_image === true,
+    sender_id: row.sender_id,
+    sender_name: row.sender_name,
+  }
+}
+
+async function attachProjectChatFiles(dbPool, messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return messages
+  try {
+    const ids = messages.map((m) => m.id).filter((id) => id != null)
+    if (!ids.length) return messages.map((m) => ({ ...m, files: m.files || [] }))
+    const result = await dbPool.query(
+      `SELECT * FROM global_task_chat_files
+       WHERE message_id = ANY($1::int[])
+       ORDER BY id ASC`,
+      [ids]
+    )
+    const byMessage = {}
+    result.rows.forEach((row) => {
+      const key = Number(row.message_id)
+      if (!byMessage[key]) byMessage[key] = []
+      byMessage[key].push(mapProjectChatFile(row))
+    })
+    return messages.map((m) => ({
+      ...m,
+      files: byMessage[Number(m.id)] || [],
+    }))
+  } catch (err) {
+    if (err.code === '42P01') {
+      return messages.map((m) => ({ ...m, files: [] }))
+    }
+    throw err
   }
 }
 
@@ -4495,7 +4544,8 @@ function getChatMessages(dbPool) {
         [globalTaskId]
       )
 
-      res.json(result.rows.map(formatProjectChatMessage))
+      const formatted = result.rows.map(formatProjectChatMessage)
+      res.json(await attachProjectChatFiles(dbPool, formatted))
     } catch (err) {
       console.error('Ошибка при получении сообщений:', err)
       res.status(500).json({ error: 'Ошибка получения сообщений' })
@@ -5993,6 +6043,70 @@ async function sendOverdueNotification(task, dbPool, io) {
 }
 
 // Функция для добавления файла в таблицу chat_files
+function addGlobalTaskChatFiles(dbPool, io) {
+  return async function (req, res) {
+    const {
+      message_id,
+      global_task_id,
+      files,
+      sender_id,
+      sender_name,
+    } = req.body || {}
+
+    if (!message_id || !global_task_id) {
+      return res.status(400).json({ error: 'Необходимы message_id и global_task_id' })
+    }
+    if (!Array.isArray(files) || files.length === 0) {
+      return res.status(400).json({ error: 'Необходим список files' })
+    }
+
+    try {
+      const existing = await dbPool.query(
+        `SELECT id FROM global_task_chat_messages WHERE id = $1 AND global_task_id = $2`,
+        [message_id, global_task_id]
+      )
+      if (!existing.rows.length) {
+        return res.status(404).json({ error: 'Сообщение не найдено' })
+      }
+
+      const inserted = []
+      for (const file of files) {
+        const result = await dbPool.query(
+          `INSERT INTO global_task_chat_files (
+            message_id, global_task_id, original_name, server_filename,
+            file_path, file_size, file_type, is_image, sender_id, sender_name
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+          [
+            message_id,
+            global_task_id,
+            file.original_name,
+            file.server_filename,
+            file.file_path,
+            file.file_size,
+            file.file_type,
+            file.is_image === true,
+            sender_id,
+            sender_name || 'Пользователь',
+          ]
+        )
+        inserted.push(mapProjectChatFile(result.rows[0]))
+      }
+
+      if (io) {
+        io.emit('projectChatMessageUpdated', {
+          id: Number(message_id),
+          global_task_id: Number(global_task_id),
+        })
+      }
+
+      res.status(201).json({ files: inserted })
+    } catch (error) {
+      console.error('Ошибка при добавлении файлов в чат проекта:', error)
+      res.status(500).json({ error: 'Ошибка сервера при добавлении файлов' })
+    }
+  }
+}
+
 function addChatFile(dbPool) {
   return async function (req, res) {
     const {
@@ -6131,4 +6245,5 @@ module.exports = {
   checkNotification,
   addChatFile,
   getChatFilesByTaskId,
+  addGlobalTaskChatFiles,
 }
