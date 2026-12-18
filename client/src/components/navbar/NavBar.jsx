@@ -30,6 +30,8 @@ import { TbApps } from 'react-icons/tb'
 import { MdAssessment, MdSearch, MdEdit, MdCampaign, MdManageSearch } from 'react-icons/md'
 import { FcFlowChart } from 'react-icons/fc'
 import { HiOutlineMail } from 'react-icons/hi'
+import useMenuAccessStore from '../../store/menuAccessStore'
+import { fallbackMenuGroups } from '../../constants/menuGroups'
 
 const NavBar = () => {
   const { user } = useUserStore()
@@ -37,12 +39,21 @@ const NavBar = () => {
   const roleAdministrator = user?.role_name === 'Администратор' ? true : false
   const roleAdminOrDirector =
     user && ['Администратор', 'Директор'].includes(user?.role_name)
-  const roleConfirm =
-    user && ['Администратор', 'Директор', 'Руководитель отдела'].includes(user?.role_name)
   const [canSeeManagerRequests, setCanSeeManagerRequests] = useState(
     Boolean(roleAdministrator || user?.role_name === 'Директор')
   )
   const [canViewCallStats, setCanViewCallStats] = useState(false)
+  const { groups, loaded, load: loadMenuAccess, reset: resetMenuAccess } = useMenuAccessStore()
+  const menuGroups = loaded ? groups : fallbackMenuGroups(user?.role_name)
+
+  useEffect(() => {
+    if (!user?.id) {
+      resetMenuAccess()
+      return undefined
+    }
+    loadMenuAccess(user.id, user.role_name)
+    return undefined
+  }, [user?.id, user?.role_name, loadMenuAccess, resetMenuAccess])
 
   useEffect(() => {
     let active = true
@@ -311,16 +322,15 @@ const NavBar = () => {
 
   return (
     <nav>
-      <Menu title="МЕНЮ" menuItems={mainManager} />
+      {menuGroups.main ? <Menu title="МЕНЮ" menuItems={mainManager} /> : null}
 
-      {roleAdministrator && <Menu title="Администратор" menuItems={adminMenuItems} />}
+      {menuGroups.admin ? <Menu title="Администратор" menuItems={adminMenuItems} /> : null}
      { /*<Menu title="Связь" menuItems={applicationMenuItems} />*/}
-      <Menu title="CRM" menuItems={Notifications} />
-      
-      
-      {roleConfirm && <Menu title="Администрирование персонала" menuItems={personnelDepartment} />}
-      <Menu title="Справочники" menuItems={references} />
-      <Menu title="Статистика" menuItems={statistics} />
+      {menuGroups.crm ? <Menu title="CRM" menuItems={Notifications} /> : null}
+
+      {menuGroups.personnel ? <Menu title="Администрирование персонала" menuItems={personnelDepartment} /> : null}
+      {menuGroups.references ? <Menu title="Справочники" menuItems={references} /> : null}
+      {menuGroups.statistics ? <Menu title="Статистика" menuItems={statistics} /> : null}
 
       {/* Индикатор статуса звонков */}
       <div

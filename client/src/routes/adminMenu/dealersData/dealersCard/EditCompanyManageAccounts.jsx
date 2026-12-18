@@ -44,19 +44,17 @@ const EditCompanyManageAccounts = ({ company, onClose, setIsDelete }) => {
   }
 
   return (
-    <div style={{ margin: '17px' }} className="container editor-card-element">
-      <h4>Управление карточкой:</h4>
-
-      <button style={{ marginLeft: '15px' }} onClick={onClose}>
-        Закрыть
-      </button>
-
-      <button
-        style={{ position: 'absolute', right: '10px', background: 'red' }}
-        onClick={handleDeleteClick}
-      >
-        Удалить карточку дилера
-      </button>
+    <div className="editor-card-element is-embedded">
+      <h4>Управление карточкой</h4>
+      <p className="dealer-editor-hint">Пароли Telegram и мобильного приложения. Удаление необратимо.</p>
+      <div className="dealer-editor-actions">
+        <button type="button" className="dealer-btn dealer-btn-secondary" onClick={onClose}>
+          Закрыть
+        </button>
+        <button type="button" className="dealer-btn dealer-btn-danger" onClick={handleDeleteClick}>
+          Удалить карточку
+        </button>
+      </div>
 
       <ConfirmationDialog
         open={isDialogOpen}

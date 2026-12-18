@@ -50,7 +50,6 @@ CREATE TABLE permissions (
     UNIQUE(role_id, component_id) -- Уникальность для комбинации роли и компонента
 );
 
-
 -- Создание таблицы users с дополнительными полями, индексами и триггером для updated_at
 CREATE TABLE users (
     id SERIAL PRIMARY KEY,
@@ -100,6 +99,23 @@ ADD CONSTRAINT fk_position FOREIGN KEY (position_id) REFERENCES positions(id);
 
 ALTER TABLE departments
 ADD CONSTRAINT fk_head_user FOREIGN KEY (head_user_id) REFERENCES users(id);
+
+CREATE TABLE IF NOT EXISTS menu_group_settings (
+    group_key VARCHAR(40) PRIMARY KEY,
+    open_to_all BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS menu_group_departments (
+    group_key VARCHAR(40) NOT NULL REFERENCES menu_group_settings(group_key) ON DELETE CASCADE,
+    department_id INTEGER NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_key, department_id)
+);
+
+CREATE TABLE IF NOT EXISTS menu_group_users (
+    group_key VARCHAR(40) NOT NULL REFERENCES menu_group_settings(group_key) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_key, user_id)
+);
 
 -- Создание таблицы user_phones для хранения телефонов пользователей
 CREATE TABLE user_phones (

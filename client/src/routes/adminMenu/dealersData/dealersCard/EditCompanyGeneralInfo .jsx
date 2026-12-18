@@ -70,11 +70,7 @@ const EditCompanyGeneralInfo = ({ companyId, companyData, onClose }) => {
 
   console.log(companyData)
   return (
-    <form
-      style={{ margin: '17px' }}
-      className="container editor-card-element"
-      onSubmit={handleSubmit}
-    >
+    <form className="editor-card-element is-embedded" onSubmit={handleSubmit}>
       <div>
         <label>
           Название компании:{' '}
@@ -200,10 +196,14 @@ const EditCompanyGeneralInfo = ({ companyId, companyData, onClose }) => {
           />
         </label>
       </div>
-      <button type="submit">Сохранить</button>
-      <button type="button" onClick={onClose}>
-        Закрыть
-      </button>
+      <div className="dealer-editor-actions">
+        <button type="button" className="dealer-btn dealer-btn-secondary" onClick={onClose}>
+          Отмена
+        </button>
+        <button type="submit" className="dealer-btn dealer-btn-primary">
+          Сохранить
+        </button>
+      </div>
     </form>
   )
 }

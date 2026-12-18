@@ -203,6 +203,12 @@ const {
   postPermission,
   getComponents,
 } = require('./permissions/permissionsController')
+const {
+  getMyMenuAccess,
+  getMenuAccessSettings,
+  putMenuAccessSettings,
+  ensureMenuAccessSchema,
+} = require('./permissions/menuAccessController')
 
 const {
   getLeafTypes,
@@ -564,6 +570,7 @@ app.delete('/api/user-statuses/:id', deleteUserAbsenceStatus(dbPool))
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server running at http://localhost:${port}`)
   ensureApprovalTables(dbPool).catch((error) => console.error('approval tables', error.message))
+  ensureMenuAccessSchema(dbPool).catch((error) => console.error('menu access tables', error.message))
 })
 
 /*************Маршруты для работы с РАБОЧЕЙ ГРУППОЙ *************************************/
@@ -626,6 +633,10 @@ app.get('/api/permissions/:role_id', getPermissionsByRole(dbPool))
 
 // ** Маршрут создания или обновления права доступа */
 app.post('/api/permissions', postPermission(dbPool))
+
+app.get('/api/menu-access/my/:userId', getMyMenuAccess(dbPool))
+app.get('/api/menu-access/settings/:userId', getMenuAccessSettings(dbPool))
+app.put('/api/menu-access/settings', putMenuAccessSettings(dbPool))
 
 //** Маршрут Footer команды */
 app.post('/api/employees/rating', addOrUpdateReview(dbPool))

@@ -27,6 +27,33 @@ function parseTime(str) {
   return { hour: Math.min(23, Math.max(0, parseInt(m[1], 10))), minute: Math.min(59, Math.max(0, parseInt(m[2], 10))) }
 }
 
+function ymdParts(ymd) {
+  const m = typeof ymd === 'string' && ymd.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return null
+  const year = parseInt(m[1], 10)
+  const month = parseInt(m[2], 10)
+  const day = parseInt(m[3], 10)
+  const date = new Date(year, month - 1, day)
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null
+  return date
+}
+
+function datesFromRange(fromYmd, toYmd) {
+  const from = ymdParts(fromYmd)
+  const to = ymdParts(toYmd)
+  if (!from || !to || from.getTime() > to.getTime()) return []
+  const out = []
+  const cur = new Date(from.getFullYear(), from.getMonth(), from.getDate())
+  while (cur.getTime() <= to.getTime()) {
+    const y = cur.getFullYear()
+    const mo = String(cur.getMonth() + 1).padStart(2, '0')
+    const d = String(cur.getDate()).padStart(2, '0')
+    out.push(`${y}-${mo}-${d}`)
+    cur.setDate(cur.getDate() + 1)
+  }
+  return out
+}
+
 function ProcessCardSchedule({ processId, currentUserId, onSaved, collapsed = false }) {
   const [enabled, setEnabled] = useState(false)
   const [scheduleType, setScheduleType] = useState('weekdays')
@@ -38,6 +65,8 @@ function ProcessCardSchedule({ processId, currentUserId, onSaved, collapsed = fa
   const [scheduleLoaded, setScheduleLoaded] = useState(false)
   const [users, setUsers] = useState([])
   const [autostartInitiatorId, setAutostartInitiatorId] = useState(null)
+  const [excludeFrom, setExcludeFrom] = useState('')
+  const [excludeTo, setExcludeTo] = useState('')
 
   const loadSchedule = useCallback(async () => {
     if (!processId) return
@@ -176,6 +205,49 @@ function ProcessCardSchedule({ processId, currentUserId, onSaved, collapsed = fa
       ...prev,
       exclude_dates: [...(prev.exclude_dates || []), ymd].filter((v, i, a) => a.indexOf(v) === i).sort(),
     }))
+  }
+
+  const addExcludeRange = () => {
+    if (!excludeFrom || !excludeTo) {
+      Toastify({ text: 'Укажите начало и конец периода исключения', close: true, backgroundColor: '#b91c1c' }).showToast()
+      return
+    }
+    if (excludeFrom > excludeTo) {
+      Toastify({ text: 'Начало периода не может быть позже конца', close: true, backgroundColor: '#b91c1c' }).showToast()
+      return
+    }
+    const range = datesFromRange(excludeFrom, excludeTo)
+    if (!range.length) {
+      Toastify({ text: 'Не удалось разобрать период исключения', close: true, backgroundColor: '#b91c1c' }).showToast()
+      return
+    }
+    if (range.length > 366) {
+      Toastify({ text: 'Период исключения не больше 366 дней', close: true, backgroundColor: '#b91c1c' }).showToast()
+      return
+    }
+    const already = new Set(config.exclude_dates || [])
+    const extra = range.filter((ymd) => !already.has(ymd))
+    if (extra.length) {
+      setConfig((prev) => {
+        const known = new Set(prev.exclude_dates || [])
+        const toAdd = range.filter((ymd) => !known.has(ymd))
+        if (!toAdd.length) return prev
+        return {
+          ...prev,
+          exclude_dates: [...(prev.exclude_dates || []), ...toAdd].sort(),
+        }
+      })
+    }
+    const added = extra.length
+    if (added === 0) {
+      Toastify({ text: 'Все даты периода уже в исключениях', close: true, backgroundColor: '#059669' }).showToast()
+    } else {
+      Toastify({
+        text: `В исключения добавлено дат: ${added}. Сохраните расписание.`,
+        close: true,
+        backgroundColor: '#059669',
+      }).showToast()
+    }
   }
 
   const removeExcludeDate = (idx) => {
@@ -406,6 +478,29 @@ function ProcessCardSchedule({ processId, currentUserId, onSaved, collapsed = fa
                   <button type="button" onClick={() => removeExcludeDate(i)} className="process-card-schedule__btn-remove" title="Удалить">×</button>
                 </div>
               ))}
+              <div className="process-card-schedule__range-row">
+                <label className="process-card-schedule__range-label">
+                  С
+                  <input
+                    type="date"
+                    value={excludeFrom}
+                    onChange={(e) => setExcludeFrom(e.target.value)}
+                    className="process-card-schedule__date-input"
+                  />
+                </label>
+                <label className="process-card-schedule__range-label">
+                  По
+                  <input
+                    type="date"
+                    value={excludeTo}
+                    onChange={(e) => setExcludeTo(e.target.value)}
+                    className="process-card-schedule__date-input"
+                  />
+                </label>
+                <button type="button" onClick={addExcludeRange} className="process-card-schedule__btn-add">
+                  + Добавить период исключения
+                </button>
+              </div>
               <button type="button" onClick={addExcludeDate} className="process-card-schedule__btn-add">+ Добавить дату исключения</button>
             </div>
           </div>

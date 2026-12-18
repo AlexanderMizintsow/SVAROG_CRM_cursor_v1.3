@@ -8,6 +8,7 @@ import {
   documentTransferOptions,
   notificationMethodsOptions,
   socialNetworksOptions,
+  optionsWithCurrent,
 } from './dataListsCompany'
 import {
   TextField,
@@ -677,15 +678,15 @@ const CompanyForm = ({ onSubmit }) => {
                 }
                 displayEmpty
               >
-                {socialNetworksOptions.map((option, idx) => (
-                  <MenuItem key={idx} value={option}>
+                {optionsWithCurrent(socialNetworksOptions, network.network_name).map((option) => (
+                  <MenuItem key={option} value={option}>
                     {option}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
             <TextField
-              label="Комментарий к соц. сети"
+              label="Ссылка или ник"
               value={network.comment}
               onChange={(e) =>
                 handleNestedArrayChange('socialNetworks', index, 'comment', e.target.value)
@@ -761,7 +762,7 @@ const CompanyForm = ({ onSubmit }) => {
           <div key={index} className="company-form-input-field">
             <FormControl fullWidth margin="normal" required>
               <InputLabel id={`notification-method-select-label-${index}`}>
-                Способ оповещения №{index + 1}
+                Куда писать важное №{index + 1}
               </InputLabel>
               <Select
                 labelId={`notification-method-select-label-${index}`}
@@ -769,8 +770,8 @@ const CompanyForm = ({ onSubmit }) => {
                 onChange={(e) => handleArrayChange('notificationMethods', index, e.target.value)}
                 displayEmpty
               >
-                {notificationMethodsOptions.map((option, idx) => (
-                  <MenuItem key={idx} value={option}>
+                {optionsWithCurrent(notificationMethodsOptions, method).map((option) => (
+                  <MenuItem key={option} value={option}>
                     {option}
                   </MenuItem>
                 ))}

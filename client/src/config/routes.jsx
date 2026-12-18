@@ -36,6 +36,11 @@ import StaffNewsManagement from '../routes/adminMenu/staffNews/StaffNewsManageme
 import ManagerRequestsPage from '../routes/managerRequests/ManagerRequestsPage.jsx'
 import KnowledgeBasePage from '../routes/knowledgeBase/KnowledgeBasePage.jsx'
 import OrderSamplePage from '../routes/orderSample/OrderSamplePage.jsx'
+import RequireMenuGroup from '../components/menuAccess/RequireMenuGroup.jsx'
+
+const gate = (group, element) => (
+  <RequireMenuGroup group={group}>{element}</RequireMenuGroup>
+)
 
 const routes = (bgSeason, roleAdministrator, roleAdminOrDirector, isConnectBD) => [
   {
@@ -45,24 +50,26 @@ const routes = (bgSeason, roleAdministrator, roleAdminOrDirector, isConnectBD) =
     children: [
       {
         path: 'add-employees',
-        element: roleAdministrator ? <AccountActivation /> : <NotFound />,
+        element: roleAdministrator ? gate('admin', <AccountActivation />) : <NotFound />,
       },
       {
         path: 'add-data',
-        element: roleAdministrator ? <DataEntryComponent /> : <NotFound />,
+        element: roleAdministrator ? gate('admin', <DataEntryComponent />) : <NotFound />,
       },
       {
         path: 'permissions-manager',
-        element: roleAdministrator ? <PermissionsManager /> : <NotFound />,
+        element: roleAdministrator ? gate('admin', <PermissionsManager />) : <NotFound />,
       },
       {
         path: 'password-company',
-        element: roleAdminOrDirector ? <CompanyPassword /> : <NotFound />,
+        element: roleAdminOrDirector ? gate('crm', <CompanyPassword />) : <NotFound />,
       },
 
       {
         path: 'task-manager',
-        element: (
+        element: gate(
+          'main',
+          (
           <div
             className="seasonal-board-bg"
             style={{
@@ -75,13 +82,16 @@ const routes = (bgSeason, roleAdministrator, roleAdminOrDirector, isConnectBD) =
           >
             <Boards />
           </div>
+          )
         ),
       },
-      { path: 'work-groups', element: <WorkGroup /> },
-      { path: 'manager-requests', element: <ManagerRequestsPage /> },
+      { path: 'work-groups', element: gate('main', <WorkGroup />) },
+      { path: 'manager-requests', element: gate('main', <ManagerRequestsPage />) },
       {
         path: 'business-processes',
-        element: (
+        element: gate(
+          'main',
+          (
           <div
             className="seasonal-board-bg"
             style={{
@@ -94,6 +104,7 @@ const routes = (bgSeason, roleAdministrator, roleAdminOrDirector, isConnectBD) =
           >
             <BusinessProcesses />
           </div>
+          )
         ),
       },
       {
@@ -105,67 +116,67 @@ const routes = (bgSeason, roleAdministrator, roleAdminOrDirector, isConnectBD) =
           { path: 'send', element: <ComposeMail /> },
         ],
       },
-      { path: 'add-dealers', element: <DealersData /> },
-      { path: 'suppliers', element: <SupplierForm /> },
+      { path: 'add-dealers', element: gate('crm', <DealersData />) },
+      { path: 'suppliers', element: gate('crm', <SupplierForm />) },
 
       {
         path: '/notifications-asterisk-day',
-        element: <DayList />,
+        element: gate('crm', <DayList />),
       },
       {
         path: '/notifications-asterisk-stats',
-        element: <CallStats />,
+        element: gate('crm', <CallStats />),
       },
       {
         path: '/notifications-asterisk-missed-calls',
-        element: <MissedCall />,
+        element: gate('crm', <MissedCall />),
       },
       {
         path: '/notifications-asterisk-processed-calls',
-        element: <ProcessedCalls />,
+        element: gate('crm', <ProcessedCalls />),
       },
       {
         path: '/notifications-asterisk-accepted-calls',
-        element: <AcceptedCalls />,
+        element: gate('crm', <AcceptedCalls />),
       },
       {
         path: '/notifications-asterisk-calls-settings',
-        element: <CallsSettingsUsers />,
+        element: gate('crm', <CallsSettingsUsers />),
       },
-      { path: 'add-competitor', element: <CompetitorForm /> },
+      { path: 'add-competitor', element: gate('crm', <CompetitorForm />) },
 
-      { path: 'reports-dealer-ratings', element: <RatingStats /> },
-      { path: 'material-search', element: <MaterialSearchPage /> },
-      { path: 'editor-handle', element: <EditorHandle /> },
-      { path: 'marketing-automation', element: <MarketingAutomation /> },
-      { path: 'mobile-news-management', element: <MobileAppNewsManagement /> },
-      { path: 'staff-news-management', element: <StaffNewsManagement /> },
-      { path: 'process-monitoring', element: <ProcessMonitoring /> },
+      { path: 'reports-dealer-ratings', element: gate('statistics', <RatingStats />) },
+      { path: 'material-search', element: gate('statistics', <MaterialSearchPage />) },
+      { path: 'editor-handle', element: gate('references', <EditorHandle />) },
+      { path: 'marketing-automation', element: gate('crm', <MarketingAutomation />) },
+      { path: 'mobile-news-management', element: gate('crm', <MobileAppNewsManagement />) },
+      { path: 'staff-news-management', element: gate('crm', <StaffNewsManagement />) },
+      { path: 'process-monitoring', element: gate('statistics', <ProcessMonitoring />) },
 
       // ***
       // Отдел кадров
       {
         path: '/personnel-department-calendar',
-        element: <LeaveCalendar />,
+        element: gate('personnel', <LeaveCalendar />),
       },
       // СПРАВОЧНИКИ
       // Иеархия сотрудников
       {
         path: '/hierarchy-tree-employee',
-        element: <HierarchyTreeEmployee />,
+        element: gate('references', <HierarchyTreeEmployee />),
       },
       {
         path: 'knowledge-base',
-        element: <KnowledgeBasePage />,
+        element: gate('references', <KnowledgeBasePage />),
       },
       {
         path: 'order-sample',
-        element: <OrderSamplePage />,
+        element: gate('references', <OrderSamplePage />),
       },
       // карта дилеров
       {
         path: '/map-dealers',
-        element: <DealerMap />,
+        element: gate('references', <DealerMap />),
       },
 
       //***

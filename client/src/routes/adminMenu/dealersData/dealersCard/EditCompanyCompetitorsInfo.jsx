@@ -80,7 +80,7 @@ const EditCompanyCompetitorsInfo = ({ companyId, onClose }) => {
   }
 
   return (
-    <div style={{ margin: '17px' }} className="container editor-card-element">
+    <div className="editor-card-element is-embedded">
       <h3>Существующие конкуренты:</h3>
 
       <select
@@ -118,10 +118,14 @@ const EditCompanyCompetitorsInfo = ({ companyId, onClose }) => {
         })}
       </ul>
 
-      <button onClick={handleSaveChanges}>Сохранить изменения</button>
-      <button style={{ marginLeft: '15px' }} onClick={onClose}>
-        Закрыть
-      </button>
+      <div className="dealer-editor-actions">
+        <button type="button" className="dealer-btn dealer-btn-secondary" onClick={onClose}>
+          Отмена
+        </button>
+        <button type="button" className="dealer-btn dealer-btn-primary" onClick={handleSaveChanges}>
+          Сохранить
+        </button>
+      </div>
     </div>
   )
 }

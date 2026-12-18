@@ -43,6 +43,7 @@ const useCompanyStore = create((set) => ({
       await useCompanyStore.getState().fetchCompanies()
     } catch (error) {
       console.error('Ошибка при обновлении деталей компании:', error)
+      throw error
     }
   },
   updateCompanyCompetitors: async (companyId, competitors) => {

@@ -1,279 +1,237 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import axios from 'axios'
-import {
-  Container,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  Checkbox,
-  FormGroup,
-  FormControlLabel,
-  Button,
-  Typography,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Paper,
-} from '@mui/material'
+import Toastify from 'toastify-js'
 import { API_BASE_URL } from '../../../../config'
+import useUserStore from '../../../store/userStore'
+import useMenuAccessStore from '../../../store/menuAccessStore'
+import { MENU_GROUPS } from '../../../constants/menuGroups'
+import './PermissionsManager.scss'
+
+const personName = (user) =>
+  [user.last_name, user.first_name, user.middle_name].filter(Boolean).join(' ') ||
+  user.username ||
+  String(user.id)
 
 const PermissionsManager = () => {
-  const [roles, setRoles] = useState([])
-  const [components, setComponents] = useState([])
-  const [permissionsList, setPermissionsList] = useState([])
-  const [selectedRole, setSelectedRole] = useState('')
-  const [selectedRoleName, setSelectedRoleName] = useState('') // Новое состояние для названия роли
-  const [selectedComponent, setSelectedComponent] = useState('')
-  const [permissions, setPermissions] = useState({
-    can_view: false,
-    can_edit: false,
-    can_delete: false,
-    can_create: false,
-  })
+  const { user } = useUserStore()
+  const reloadMine = useMenuAccessStore((state) => state.load)
+  const [groups, setGroups] = useState([])
+  const [departments, setDepartments] = useState([])
+  const [users, setUsers] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [query, setQuery] = useState({})
+  const [error, setError] = useState('')
+
+  const load = async () => {
+    if (!user?.id) return
+    setLoading(true)
+    setError('')
+    try {
+      const [settingsRes, deptRes, usersRes] = await Promise.all([
+        axios.get(`${API_BASE_URL}5000/api/menu-access/settings/${user.id}`),
+        axios.get(`${API_BASE_URL}5000/api/departments`),
+        axios.get(`${API_BASE_URL}5000/api/users`),
+      ])
+      const incoming = Array.isArray(settingsRes.data.groups) ? settingsRes.data.groups : []
+      const byKey = Object.fromEntries(incoming.map((item) => [item.key, item]))
+      setGroups(
+        MENU_GROUPS.map((meta) => ({
+          key: meta.key,
+          openToAll: Boolean(byKey[meta.key]?.openToAll),
+          departmentIds: byKey[meta.key]?.departmentIds || [],
+          userIds: byKey[meta.key]?.userIds || [],
+        }))
+      )
+      setDepartments(Array.isArray(deptRes.data) ? deptRes.data : [])
+      setUsers(Array.isArray(usersRes.data) ? usersRes.data : [])
+    } catch (loadError) {
+      console.error(loadError)
+      setError(loadError.response?.data?.error || 'Не удалось загрузить настройки доступа')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const rolesResponse = await axios.get(`${API_BASE_URL}5000/api/roles`)
-        const componentsResponse = await axios.get(
-          `${API_BASE_URL}5000/api/components`
-        )
-        setRoles(rolesResponse.data)
-        setComponents(componentsResponse.data)
-        if (rolesResponse.data.length > 0) {
-          const firstRoleId = rolesResponse.data[0]?.id
-          setSelectedRole(firstRoleId) // Установить первую роль как выбранную
-          setSelectedRoleName(rolesResponse.data[0]?.name) // Установить имя первой роли
-          loadPermissions(firstRoleId) // Загрузка прав для первой роли
-        }
-      } catch (error) {
-        console.error('Ошибка при загрузке данных:', error)
-      }
-    }
+    load()
+  }, [user?.id])
 
-    fetchData()
-  }, [])
+  const usersById = useMemo(() => {
+    const map = {}
+    users.forEach((item) => {
+      map[item.id] = item
+    })
+    return map
+  }, [users])
 
-  const loadPermissions = async (roleId) => {
-    if (roleId) {
-      const response = await axios.get(
-        `${API_BASE_URL}5000/api/permissions/${roleId}`
-      )
-      setPermissionsList(response.data)
-
-      // Устанавливаем состояние чекбоксов в зависимости от загруженных прав
-      const existingPermissions = response.data.reduce(
-        (acc, perm) => {
-          acc.can_view = perm.can_view || acc.can_view
-          acc.can_edit = perm.can_edit || acc.can_edit
-          acc.can_delete = perm.can_delete || acc.can_delete
-          acc.can_create = perm.can_create || acc.can_create
-          return acc
-        },
-        {
-          can_view: false,
-          can_edit: false,
-          can_delete: false,
-          can_create: false,
-        }
-      )
-
-      setPermissions(existingPermissions)
-    }
+  const patchGroup = (key, next) => {
+    setGroups((current) => current.map((item) => (item.key === key ? { ...item, ...next } : item)))
   }
 
-  const handleRoleChange = (event) => {
-    const roleId = event.target.value
-    setSelectedRole(roleId)
-    const selectedRoleObj = roles.find((role) => role.id === roleId)
-    setSelectedRoleName(selectedRoleObj ? selectedRoleObj.name : '') // Установка имени роли
-    loadPermissions(roleId)
-  }
-
-  const handleComponentChange = (event) => {
-    const componentId = event.target.value
-    setSelectedComponent(componentId)
-
-    // Находим права для выбранного компонента
-    const selectedPermission =
-      permissionsList.find((perm) => perm.component_id === componentId) || {}
-
-    // Обновляем состояния чекбоксов исходя из выбранного компонента
-    setPermissions({
-      can_view: selectedPermission.can_view || false,
-      can_edit: selectedPermission.can_edit || false,
-      can_delete: selectedPermission.can_delete || false,
-      can_create: selectedPermission.can_create || false,
+  const toggleDepartment = (key, departmentId) => {
+    const group = groups.find((item) => item.key === key)
+    if (!group) return
+    const has = group.departmentIds.includes(departmentId)
+    patchGroup(key, {
+      departmentIds: has
+        ? group.departmentIds.filter((id) => id !== departmentId)
+        : [...group.departmentIds, departmentId],
     })
   }
 
-  const myFunc = (x) => {
-    let num
-    if (x <= 10) {
-      num = ++x
-    }
-    if (x > 10) {
-      num = --x
-    }
-    return num
+  const addUser = (key, userId) => {
+    if (!userId) return
+    const group = groups.find((item) => item.key === key)
+    if (!group || group.userIds.includes(userId)) return
+    patchGroup(key, { userIds: [...group.userIds, userId] })
+    setQuery((current) => ({ ...current, [key]: '' }))
   }
-  console.log(myFunc(7))
 
-  const handleSubmit = async (event) => {
-    event.preventDefault()
-    if (!selectedRole || !selectedComponent) {
-      alert('Пожалуйста, выберите роль и компонент.')
-      return
-    }
+  const removeUser = (key, userId) => {
+    const group = groups.find((item) => item.key === key)
+    if (!group) return
+    patchGroup(key, { userIds: group.userIds.filter((id) => id !== userId) })
+  }
 
-    const payload = {
-      role_id: selectedRole,
-      component_id: selectedComponent,
-      ...permissions,
-    }
-
+  const save = async () => {
+    if (!user?.id) return
+    setSaving(true)
     try {
-      await axios.post(`${API_BASE_URL}5000/api/permissions`, payload)
-      alert('Права успешно сохранены')
-      loadPermissions(selectedRole) // Обновить права для текущей роли
-    } catch (error) {
-      console.error('Ошибка при сохранении прав:', error)
-      alert('Произошла ошибка при сохранении прав')
+      await axios.put(`${API_BASE_URL}5000/api/menu-access/settings`, {
+        userId: user.id,
+        groups,
+      })
+      await reloadMine(user.id, user.role_name)
+      Toastify({
+        text: 'Доступ к меню сохранён',
+        close: true,
+        backgroundColor: '#0f766e',
+      }).showToast()
+    } catch (saveError) {
+      Toastify({
+        text: saveError.response?.data?.error || 'Не удалось сохранить',
+        close: true,
+        backgroundColor: '#b91c1c',
+      }).showToast()
+    } finally {
+      setSaving(false)
     }
+  }
+
+  if (loading) {
+    return <p className="menu-access-page__status">Загружаем настройки доступа…</p>
+  }
+
+  if (error) {
+    return <p className="menu-access-page__status menu-access-page__status--error">{error}</p>
   }
 
   return (
-    <div className="container" style={{ marginTop: '2rem' }}>
-      <Typography variant="h4" gutterBottom>
-        Управление правами доступа (только администратор)
-      </Typography>
+    <div className="menu-access-page">
+      <header className="menu-access-page__head">
+        <div>
+          <h1>Доступ к меню</h1>
+          <p>
+            Администратор и директор видят все группы, кроме «Администратор» — она всегда у роли
+            администратора. Остальным доступ задаётся здесь: всему отделу или отдельным сотрудникам.
+          </p>
+        </div>
+        <button type="button" className="menu-access-page__save" onClick={save} disabled={saving}>
+          {saving ? 'Сохраняем…' : 'Сохранить'}
+        </button>
+      </header>
 
-      <FormControl fullWidth margin="normal">
-        <InputLabel className="input-material-label">Роль</InputLabel>
-        <Select value={selectedRole} onChange={handleRoleChange}>
-          {roles.map((role) => (
-            <MenuItem key={role.id} value={role.id}>
-              {role.name}
-            </MenuItem>
-          ))}
-        </Select>
-      </FormControl>
+      <div className="menu-access-page__grid">
+        {groups.map((group) => {
+          const meta = MENU_GROUPS.find((item) => item.key === group.key)
+          const search = (query[group.key] || '').trim().toLowerCase()
+          const suggestions = search
+            ? users
+                .filter((item) => !group.userIds.includes(item.id))
+                .filter((item) => personName(item).toLowerCase().includes(search))
+                .slice(0, 6)
+            : []
+          return (
+            <article key={group.key} className="menu-access-card">
+              <div className="menu-access-card__top">
+                <div>
+                  <h2>{meta?.title || group.key}</h2>
+                  <p>{meta?.hint}</p>
+                </div>
+                <label className="menu-access-switch">
+                  <input
+                    type="checkbox"
+                    checked={group.openToAll}
+                    onChange={(event) => patchGroup(group.key, { openToAll: event.target.checked })}
+                  />
+                  <span>Всем</span>
+                </label>
+              </div>
 
-      <FormControl fullWidth margin="normal">
-        <InputLabel className="input-material-label">Компонент</InputLabel>
-        <Select
-          value={selectedComponent}
-          onChange={handleComponentChange} // Изменено на handleComponentChange
-        >
-          {components.map((component) => (
-            <MenuItem key={component.id} value={component.id}>
-              {component.name}
-            </MenuItem>
-          ))}
-        </Select>
-      </FormControl>
+              {group.openToAll ? (
+                <p className="menu-access-card__open">Группа открыта всем сотрудникам</p>
+              ) : (
+                <>
+                  <h3>Отделы</h3>
+                  <div className="menu-access-card__chips">
+                    {departments.length ? (
+                      departments.map((department) => {
+                        const on = group.departmentIds.includes(department.id)
+                        return (
+                          <button
+                            key={department.id}
+                            type="button"
+                            className={on ? 'is-on' : ''}
+                            onClick={() => toggleDepartment(group.key, department.id)}
+                          >
+                            {department.name}
+                          </button>
+                        )
+                      })
+                    ) : (
+                      <span className="menu-access-card__empty">Отделы ещё не заведены</span>
+                    )}
+                  </div>
 
-      <FormGroup row>
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={permissions.can_view}
-              onChange={(e) =>
-                setPermissions({ ...permissions, can_view: e.target.checked })
-              }
-            />
-          }
-          label="Право на просмотр"
-        />
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={permissions.can_edit}
-              onChange={(e) =>
-                setPermissions({ ...permissions, can_edit: e.target.checked })
-              }
-            />
-          }
-          label="Право на редактирование"
-        />
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={permissions.can_delete}
-              onChange={(e) =>
-                setPermissions({ ...permissions, can_delete: e.target.checked })
-              }
-            />
-          }
-          label="Право на удаление"
-        />
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={permissions.can_create}
-              onChange={(e) =>
-                setPermissions({ ...permissions, can_create: e.target.checked })
-              }
-            />
-          }
-          label="Право на создание"
-        />
-      </FormGroup>
-
-      <Button
-        variant="contained"
-        color="primary"
-        onClick={handleSubmit}
-        style={{ marginTop: '1rem' }}
-      >
-        Сохранить
-      </Button>
-
-      <Typography variant="h5" gutterBottom style={{ marginTop: '2rem' }}>
-        Существующие права доступа для роли: {selectedRoleName}
-      </Typography>
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow style={{ backgroundColor: 'gray' }}>
-              <TableCell>Компонент</TableCell>
-              <TableCell align="center">Просмотр</TableCell>
-              <TableCell align="center">Редактирование</TableCell>
-              <TableCell align="center">Удаление</TableCell>
-              <TableCell align="center">Создание</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {components.map((component) => {
-              const permission =
-                permissionsList.find(
-                  (perm) => perm.component_id === component.id
-                ) || {}
-              return (
-                <TableRow key={component.id}>
-                  <TableCell>{component.name}</TableCell>
-                  <TableCell align="center">
-                    {permission.can_view ? '✔️' : '❌'}
-                  </TableCell>
-                  <TableCell align="center">
-                    {permission.can_edit ? '✔️' : '❌'}
-                  </TableCell>
-                  <TableCell align="center">
-                    {permission.can_delete ? '✔️' : '❌'}
-                  </TableCell>
-                  <TableCell align="center">
-                    {permission.can_create ? '✔️' : '❌'}
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-          </TableBody>
-        </Table>
-      </TableContainer>
+                  <h3>Сотрудники</h3>
+                  <div className="menu-access-card__people">
+                    {group.userIds.map((id) => (
+                      <span key={id} className="menu-access-pill">
+                        {personName(usersById[id] || { id })}
+                        <button type="button" onClick={() => removeUser(group.key, id)} aria-label="Убрать">
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="menu-access-card__search">
+                    <input
+                      type="search"
+                      value={query[group.key] || ''}
+                      placeholder="Найти и добавить сотрудника"
+                      onChange={(event) =>
+                        setQuery((current) => ({ ...current, [group.key]: event.target.value }))
+                      }
+                    />
+                    {suggestions.length ? (
+                      <ul>
+                        {suggestions.map((item) => (
+                          <li key={item.id}>
+                            <button type="button" onClick={() => addUser(group.key, item.id)}>
+                              {personName(item)}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                </>
+              )}
+            </article>
+          )
+        })}
+      </div>
     </div>
   )
 }

@@ -105,4 +105,276 @@
     margin-top: 10px;
     align-self: flex-end;
   }
+
+  &.is-embedded {
+    margin: 0;
+    padding: 12px 12px 10px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+
+    input:not([type='checkbox']):not([type='radio']),
+    select,
+    textarea {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 9px 12px;
+      margin: 0;
+      border: 1px solid #dfe3ee;
+      border-radius: 10px;
+      background: #fff;
+      font-size: 14px;
+      color: #2b2d42;
+      line-height: 1.3;
+
+      &:focus {
+        border-color: #8a84ff;
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(138, 132, 255, 0.16);
+      }
+    }
+
+    > div > label,
+    > label {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+      margin-bottom: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #6b7280;
+    }
+
+    label:has(> input[type='checkbox']) {
+      flex-direction: row;
+      align-items: center;
+      font-weight: 500;
+      color: #2b2d42;
+
+      input {
+        width: 16px;
+        height: 16px;
+        accent-color: #6c63ff;
+      }
+    }
+
+    h3,
+    h4 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #2b2d42;
+    }
+
+    button {
+      background: #8a84ff;
+      color: #fff;
+
+      &:hover {
+        background: #6f69e6;
+      }
+    }
+
+    button[type='button']:not(.dealer-btn-primary):not(.dealer-btn-danger):not(
+        .dealer-editor-add
+      ):not(.dealer-editor-remove) {
+      background: #fff;
+      color: #4b5563;
+      border: 1px solid #dfe3ee;
+
+      &:hover {
+        background: #f4f6fb;
+        color: #2b2d42;
+      }
+    }
+
+    .dealer-editor-hint {
+      margin: 0 0 10px;
+      color: #8d99ae;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .dealer-editor-add,
+    .dealer-editor-remove {
+      margin-top: 0;
+    }
+  }
+
+  .dealer-btn {
+    min-height: 36px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .dealer-btn-primary {
+    background: #8a84ff;
+    color: #fff;
+
+    &:hover {
+      background: #6f69e6;
+    }
+
+    &:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+  }
+
+  .dealer-btn-secondary {
+    background: #fff;
+    color: #4b5563;
+    border: 1px solid #dfe3ee;
+  }
+
+  .dealer-btn-danger {
+    background: #e53935;
+    color: #fff;
+    border: 0;
+
+    &:hover {
+      background: #c62828;
+    }
+  }
+
+  .dealer-editor-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid #eef1f4;
+  }
+
+  &.dealer-details-editor {
+    .dealer-editor-lead {
+      margin: 0 0 12px;
+      color: #9aa3b2;
+      font-size: 12px;
+    }
+
+    .dealer-editor-hint {
+      margin: 0 0 10px;
+      color: #8d99ae;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .dealer-editor-group {
+      margin-bottom: 14px;
+      padding: 12px;
+      background: #fff;
+      border: 1px solid #eef1f4;
+      border-radius: 12px;
+
+      h4 {
+        margin: 0 0 10px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: #8d99ae;
+      }
+    }
+
+    .dealer-editor-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+
+      input,
+      select {
+        flex: 1;
+        min-width: 0;
+        width: auto;
+      }
+    }
+
+    .dealer-editor-row-pair {
+      display: grid;
+      grid-template-columns: minmax(110px, 0.85fr) minmax(0, 1.15fr) 36px;
+      align-items: center;
+    }
+
+    .dealer-editor-add {
+      margin-top: 4px;
+      padding: 6px 0;
+      background: transparent;
+      color: #6c63ff;
+      font-size: 13px;
+      font-weight: 600;
+      border: 0;
+
+      &:hover {
+        background: transparent;
+        color: #4f46e5;
+        text-decoration: underline;
+      }
+    }
+
+    .dealer-editor-remove {
+      flex: 0 0 32px;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: #c4c9d4;
+
+      svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      &:hover {
+        background: #fff1f0;
+        color: #e53935;
+      }
+    }
+
+    .dealer-address-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .address-container {
+      position: relative;
+      margin-bottom: 10px;
+      padding: 12px;
+      border: 1px solid #eef1f4;
+      border-radius: 12px;
+      background: #fbfcfe;
+
+      .dealer-editor-remove {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+      }
+    }
+
+    .address-input {
+      margin-bottom: 0;
+    }
+
+    .checkbox-container {
+      margin: 4px 0 10px;
+    }
+
+    .dealer-editor-error {
+      color: #c62828;
+      margin: 0 0 8px;
+      font-size: 13px;
+    }
+  }
 }

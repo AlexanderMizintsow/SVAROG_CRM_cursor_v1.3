@@ -2,7 +2,6 @@ import { useEffect, useState, useRef } from "react";
 import { RxWidth } from "react-icons/rx";
 import DealerInfo from "./DealerInfo";
 import Representatives from "./Representatives";
-import Contacts from "./Contacts";
 import CallHistory from "./CallHistory";
 import blurImage1 from "../../../../assets/img/radug1.jpg";
 import blurImage2 from "../../../../assets/img/radug2.jpg";
@@ -68,9 +67,6 @@ const Card = ({ company, toggleCardWidth, setIsDelete }) => {
           {activeSection === "#representatives" && (
             <Representatives companyId={company.company_id} />
           )}
-          {activeSection === "#contacts" && (
-            <Contacts companyId={company.company_id} />
-          )}
           {activeSection === "#call-history" && (
             <CallHistory companyId={company.company_id} />
           )}
@@ -88,12 +84,6 @@ const Card = ({ company, toggleCardWidth, setIsDelete }) => {
               }
             >
               Представители
-            </button>
-            <button
-              onClick={() => handleButtonClick("#contacts")}
-              className={activeSection === "#contacts" ? "is-active" : ""}
-            >
-              Общая информация
             </button>
             <button
               onClick={() => handleButtonClick("#call-history")}

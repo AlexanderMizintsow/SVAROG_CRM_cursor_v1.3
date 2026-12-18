@@ -58,6 +58,12 @@ module.exports = (pool) => {
     STRING_AGG(DISTINCT ci.industry_name, ', ') AS industry_name,
     STRING_AGG(DISTINCT pn.phone_number, ', ') AS phone_number,
     STRING_AGG(DISTINCT ec.email, ', ') AS email,
+    COALESCE(ARRAY_REMOVE(ARRAY_AGG(DISTINCT pn.phone_number), NULL), '{}') AS phone_numbers_json,
+    COALESCE(ARRAY_REMOVE(ARRAY_AGG(DISTINCT ec.email), NULL), '{}') AS emails_json,
+    COALESCE(ARRAY_REMOVE(ARRAY_AGG(DISTINCT ci.industry_name), NULL), '{}') AS industries_json,
+    COALESCE(ARRAY_REMOVE(ARRAY_AGG(DISTINCT ct.contract_name), NULL), '{}') AS contracts_json,
+    COALESCE(ARRAY_REMOVE(ARRAY_AGG(DISTINCT ra.activity_name), NULL), '{}') AS activities_json,
+    COALESCE(ARRAY_REMOVE(ARRAY_AGG(DISTINCT nm.method_name), NULL), '{}') AS notification_methods_json,
     CASE 
         WHEN SUM(CASE WHEN dc.has_representation THEN 1 ELSE 0 END) > 0 THEN TRUE
         ELSE FALSE
@@ -72,24 +78,41 @@ module.exports = (pool) => {
         'has_representation', dc.has_representation
     )) AS competitors_json,
 
-    ARRAY_AGG(DISTINCT jsonb_build_object(
-        'region', ca.region, 
-        'city', ca.city, 
-        'street', ca.street, 
+    COALESCE(
+      jsonb_agg(DISTINCT jsonb_build_object(
+        'region', ca.region,
+        'city', ca.city,
+        'street', ca.street,
         'building', ca.building,
         'is_primary', ca.is_primary,
         'comment', ca.comment
-    )) AS addresses,
+      )) FILTER (WHERE ca.company_id IS NOT NULL),
+      '[]'::jsonb
+    ) AS addresses,
 
-    ARRAY_AGG(DISTINCT jsonb_build_object(
+    COALESCE(
+      jsonb_agg(DISTINCT jsonb_build_object(
         'term_name', dt.term_name,
         'term_comment', dt.term_comment
-    )) AS delivery_terms_json, -- Добавлено новое поле для условий доставки в формате JSON
+      )) FILTER (WHERE dt.term_name IS NOT NULL),
+      '[]'::jsonb
+    ) AS delivery_terms_json,
 
-    ARRAY_AGG(DISTINCT jsonb_build_object(
+    COALESCE(
+      jsonb_agg(DISTINCT jsonb_build_object(
         'network_name', sn.network_name,
         'comment', sn.comment
-    )) AS social_networks_json -- Добавлено новое поле для социальных сетей в формате JSON
+      )) FILTER (WHERE sn.network_name IS NOT NULL),
+      '[]'::jsonb
+    ) AS social_networks_json,
+
+    COALESCE(
+      jsonb_agg(DISTINCT jsonb_build_object(
+        'date_name', id.date_name,
+        'event_date', id.event_date
+      )) FILTER (WHERE id.date_name IS NOT NULL),
+      '[]'::jsonb
+    ) AS important_dates_json
 
 FROM companies c
 LEFT JOIN users u1 ON u1.id = c.regional_manager_id
@@ -599,143 +622,123 @@ GROUP BY
       addresses,
     } = req.body
 
-    try {
-      // Проверка существования компании
-      const companyCheck = await pool.query(
-        `SELECT * FROM companies WHERE id = $1`,
-        [id]
-      )
+    const asList = (value) => (Array.isArray(value) ? value : null)
+    const cleanText = (value) => String(value ?? '').trim()
 
+    try {
+      const companyCheck = await pool.query(`SELECT id FROM companies WHERE id = $1`, [id])
       if (companyCheck.rowCount === 0) {
         return res.status(404).json({ error: 'Компания не найдена' })
       }
 
-      // Генерация запроса обновления
-      const updates = []
-      const values = []
-      let placeholders = 1 // Для нумерации параметров для SQL-запроса
+      await pool.query('BEGIN')
 
-      if (name_companies) {
-        updates.push(`name_companies = $${placeholders++}`) // Добавляем имя компании
-        values.push(name_companies)
-      }
-
-      // Обновление связанных данных (например, отрасли)
-      if (industries) {
-        // Обновление отраслей
-        console.log('Обновление отраслей:', industries)
-        await pool.query(
-          `DELETE FROM company_industries WHERE company_id = $1`,
-          [id]
-        )
-        for (const industry of industries) {
+      const industriesList = asList(industries)
+      if (industriesList) {
+        await pool.query(`DELETE FROM company_industries WHERE company_id = $1`, [id])
+        for (const industry of industriesList) {
+          const name = cleanText(industry)
+          if (!name) continue
           await pool.query(
             `INSERT INTO company_industries (company_id, industry_name) VALUES ($1, $2)`,
-            [id, industry]
+            [id, name]
           )
         }
       }
 
-      // Обработка других связанных данных
-      if (phoneNumbers) {
-        console.log('Обновление телефонных номеров:', phoneNumbers)
-        await pool.query(
-          `DELETE FROM phone_numbers_companies WHERE company_id = $1`,
-          [id]
-        )
-        for (const phone of phoneNumbers) {
+      const phonesList = asList(phoneNumbers)
+      if (phonesList) {
+        await pool.query(`DELETE FROM phone_numbers_companies WHERE company_id = $1`, [id])
+        for (const phone of phonesList) {
+          const number = cleanText(phone)
+          if (!number) continue
           await pool.query(
             `INSERT INTO phone_numbers_companies (company_id, phone_number) VALUES ($1, $2)`,
-            [id, phone]
+            [id, number]
           )
         }
       }
 
-      if (emails) {
-        console.log('Обновление электронных почт:', emails)
-        await pool.query(`DELETE FROM emails_companies WHERE company_id = $1`, [
-          id,
-        ])
-        for (const email of emails) {
-          await pool.query(
-            `INSERT INTO emails_companies (company_id, email) VALUES ($1, $2)`,
-            [id, email]
-          )
+      const emailsList = asList(emails)
+      if (emailsList) {
+        await pool.query(`DELETE FROM emails_companies WHERE company_id = $1`, [id])
+        for (const email of emailsList) {
+          const value = cleanText(email)
+          if (!value) continue
+          await pool.query(`INSERT INTO emails_companies (company_id, email) VALUES ($1, $2)`, [
+            id,
+            value,
+          ])
         }
       }
 
-      if (relatedActivities) {
-        // Логика для обновления связанных видов деятельности
-        await pool.query(
-          `DELETE FROM related_activities WHERE company_id = $1`,
-          [id]
-        )
-        for (const activity of relatedActivities) {
+      const activitiesList = asList(relatedActivities)
+      if (activitiesList) {
+        await pool.query(`DELETE FROM related_activities WHERE company_id = $1`, [id])
+        for (const activity of activitiesList) {
+          const name = cleanText(activity)
+          if (!name) continue
           await pool.query(
             `INSERT INTO related_activities (company_id, activity_name) VALUES ($1, $2)`,
-            [id, activity]
+            [id, name]
           )
         }
       }
 
-      if (contracts) {
-        // Логика для обновления контрактов
+      const contractsList = asList(contracts)
+      if (contractsList) {
         await pool.query(`DELETE FROM contracts WHERE company_id = $1`, [id])
-        for (const contract of contracts) {
-          await pool.query(
-            `INSERT INTO contracts (company_id, contract_name) VALUES ($1, $2)`,
-            [id, contract]
-          )
+        for (const contract of contractsList) {
+          const name = cleanText(contract)
+          if (!name) continue
+          await pool.query(`INSERT INTO contracts (company_id, contract_name) VALUES ($1, $2)`, [
+            id,
+            name,
+          ])
         }
       }
 
-      if (socialNetworks) {
-        // Удаляем существующие записи
-        await pool.query(`DELETE FROM social_networks WHERE company_id = $1`, [
-          id,
-        ])
-
-        // Уникальные социальные сети
+      const networksList = asList(socialNetworks)
+      if (networksList) {
+        await pool.query(`DELETE FROM social_networks WHERE company_id = $1`, [id])
         const uniqueNetworks = Array.from(
           new Map(
-            socialNetworks.map((network) => [network.network_name, network])
+            networksList
+              .filter((network) => cleanText(network?.network_name))
+              .map((network) => [cleanText(network.network_name), network])
           ).values()
         )
-
         for (const network of uniqueNetworks) {
           await pool.query(
             `INSERT INTO social_networks (company_id, network_name, comment) VALUES ($1, $2, $3)`,
-            [id, network.network_name, network.comment]
+            [id, cleanText(network.network_name), cleanText(network.comment) || null]
           )
         }
       }
 
-      if (deliveryTerms) {
-        // Удаляем существующие записи
-        await pool.query(`DELETE FROM delivery_terms WHERE company_id = $1`, [
-          id,
-        ])
-
-        // Уникальные условия доставки
+      const termsList = asList(deliveryTerms)
+      if (termsList) {
+        await pool.query(`DELETE FROM delivery_terms WHERE company_id = $1`, [id])
         const uniqueTerms = Array.from(
-          new Map(deliveryTerms.map((term) => [term.term_name, term])).values()
+          new Map(
+            termsList
+              .filter((term) => cleanText(term?.term_name))
+              .map((term) => [cleanText(term.term_name), term])
+          ).values()
         )
-
         for (const term of uniqueTerms) {
           await pool.query(
             `INSERT INTO delivery_terms (company_id, term_name, term_comment) VALUES ($1, $2, $3)`,
-            [id, term.term_name, term.term_comment]
+            [id, cleanText(term.term_name), cleanText(term.term_comment) || null]
           )
         }
       }
 
-      if (notificationMethods) {
-        // Логика для обновления способов оповещения
-        await pool.query(
-          `DELETE FROM notification_methods WHERE company_id = $1`,
-          [id]
-        )
-        for (const method of notificationMethods) {
+      const methodsList = asList(notificationMethods)
+      if (methodsList) {
+        await pool.query(`DELETE FROM notification_methods WHERE company_id = $1`, [id])
+        const uniqueMethods = [...new Set(methodsList.map(cleanText).filter(Boolean))]
+        for (const method of uniqueMethods) {
           await pool.query(
             `INSERT INTO notification_methods (company_id, method_name) VALUES ($1, $2)`,
             [id, method]
@@ -743,51 +746,61 @@ GROUP BY
         }
       }
 
-      if (importantDates) {
-        // Логика для обновления значимых дат
-        await pool.query(`DELETE FROM important_dates WHERE company_id = $1`, [
-          id,
-        ])
-        for (const date of importantDates) {
+      const datesList = asList(importantDates)
+      if (datesList) {
+        await pool.query(`DELETE FROM important_dates WHERE company_id = $1`, [id])
+        for (const date of datesList) {
+          const dateName = cleanText(date?.date_name)
+          const eventDate = cleanText(date?.event_date)
+          if (!dateName || !eventDate) continue
           await pool.query(
             `INSERT INTO important_dates (company_id, date_name, event_date) VALUES ($1, $2, $3)`,
-            [id, date.date_name, date.event_date]
+            [id, dateName, eventDate]
           )
         }
       }
 
-      if (addresses) {
-        // Логика для обновления адресов
-        await pool.query(
-          `DELETE FROM company_addresses WHERE company_id = $1`,
-          [id]
-        )
-        for (const address of addresses) {
+      const addressesList = asList(addresses)
+      if (addressesList) {
+        await pool.query(`DELETE FROM company_addresses WHERE company_id = $1`, [id])
+        for (const address of addressesList) {
+          const region = cleanText(address?.region)
+          const city = cleanText(address?.city)
+          const street = cleanText(address?.street)
+          const building = cleanText(address?.building)
+          if (!region || !city || !street || !building) continue
           await pool.query(
             `INSERT INTO company_addresses (company_id, region, city, street, building, is_primary, comment) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
             [
               id,
-              address.region,
-              address.city,
-              address.street,
-              address.building,
-              address.is_primary,
-              address.comment,
+              region,
+              city,
+              street,
+              building,
+              Boolean(address.is_primary),
+              cleanText(address.comment) || null,
             ]
           )
         }
       }
 
-      // Обновление основной информации о компании
-      if (updates.length > 0) {
-        await pool.query(
-          `UPDATE companies SET ${updates.join(', ')} WHERE id = $1`,
-          [id] // Добавляем id в качестве первого параметра
-        )
+      if (cleanText(name_companies)) {
+        await pool.query(`UPDATE companies SET name_companies = $1, updated_at = NOW() WHERE id = $2`, [
+          cleanText(name_companies),
+          id,
+        ])
+      } else {
+        await pool.query(`UPDATE companies SET updated_at = NOW() WHERE id = $1`, [id])
       }
 
+      await pool.query('COMMIT')
       res.status(200).json({ message: 'Данные компании успешно обновлены' })
     } catch (error) {
+      try {
+        await pool.query('ROLLBACK')
+      } catch (rollbackError) {
+        console.error('Ошибка отката обновления деталей компании:', rollbackError)
+      }
       console.error('Ошибка при обновлении данных компании:', error)
       res.status(500).json({ error: 'Ошибка обновления данных компании' })
     }
